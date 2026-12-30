@@ -101,7 +101,7 @@ impl Client {
     pub(super) fn attach_quote(&mut self, agent: &str, text: &str) {
         let quoted = crate::composer::attach_as_context(self.drafts.get(&self.keys.of(agent)).map(String::as_str).unwrap_or(""), text);
         self.set_draft(agent, quoted);
-        let pane = self.spaces.iter().flat_map(|s| s.all()).find(|l| l.agent.as_deref() == Some(agent)).map(|l| l.id.clone());
+        let pane = self.spaces.showing(agent).next().map(|l| l.id.clone());
         if let Some(pane) = pane {
             self.focus_pane(&pane);
         }

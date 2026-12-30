@@ -137,11 +137,6 @@ impl Client {
         }
     }
 
-    /// Whether any agent has a task running, which a clock on screen needs a redraw each second for.
-    pub(super) fn any_task_running(&self) -> bool {
-        self.transcripts.values().any(|t| t.footer.as_ref().is_some_and(|f| !f.tasks.is_empty()))
-    }
-
     /// The footer as `/state` reports it (`DebugServer.swift`): the status line's count, each
     /// task with what its row shows, the task the full view is on, and the transcript rows
     /// carrying a running mark.

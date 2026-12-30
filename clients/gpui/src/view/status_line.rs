@@ -257,7 +257,7 @@ impl Client {
         if let Some(document) = footer.items.as_deref() {
             return parse_items(document);
         }
-        let Some(space) = self.spaces.iter().find(|s| s.all().any(|l| l.id == pane)) else { return vec![] };
+        let Some(space) = self.spaces.holding(pane) else { return vec![] };
         // A plugin's footer that has given nothing yet draws nothing.
         if self.footer_artifacts.get(&Some(space.id.clone())).or_else(|| self.footer_artifacts.get(&None)).is_some_and(|s| !s.is_empty()) {
             return vec![];
@@ -289,7 +289,7 @@ impl Client {
 
     /// Press the footer item `id` of the agent in pane `pane`, as a click on it does.
     pub fn press_footer_item(&mut self, pane: &str, id: &str, cx: &mut Context<Self>) -> bool {
-        let Some(leaf) = self.spaces.iter().flat_map(|s| s.all()).find(|l| l.id == pane) else { return false };
+        let Some(leaf) = self.spaces.pane(pane) else { return false };
         let (Some(agent), harness) = (leaf.agent.clone(), leaf.harness.clone().unwrap_or_default()) else { return false };
         let items = self.footer_entries(pane, &agent, &harness);
         let Some(press) = find(&items, id).and_then(|i| i.press.clone()) else { return false };
@@ -303,7 +303,7 @@ impl Client {
             ItemPress::Open { url } => {
                 self.log(format!("{zone}: opened {url}"));
                 // A footer's link opens as one in its agent's pane does; a hidden check app opens nothing.
-                let pane = self.spaces.iter().flat_map(|s| s.all()).find(|l| l.agent.as_deref() == Some(scope)).map(|l| l.id.clone());
+                let pane = self.spaces.showing(scope).next().map(|l| l.id.clone());
                 match pane {
                     Some(pane) => self.open_page_link(&pane, url, keys, true, cx),
                     None => self.open_unplaced_link(url, cx),

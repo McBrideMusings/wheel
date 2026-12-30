@@ -156,7 +156,7 @@ impl Client {
         if let Some(view) = self.shown_view().filter(|v| v.address == pane) {
             return Some((super::modes::view_mode(view), self.focused_dir().unwrap_or_default()));
         }
-        self.spaces.iter().find_map(|s| s.all().find(|l| l.id == pane).map(|l| (s, l))).and_then(|(s, l)| Some((runs_of(l)?, s.pane_dir(pane).unwrap_or_default().to_owned())))
+        self.spaces.holding(pane).zip(self.spaces.pane(pane)).and_then(|(s, l)| Some((runs_of(l)?, s.pane_dir(pane).unwrap_or_default().to_owned())))
     }
 
     /// Runs pane `pane`'s script in this client unless it runs it already: it asks wheeld for the
@@ -174,7 +174,7 @@ impl Client {
     /// The space `pane` lives in: the one a view's address names, else the one whose layout holds it.
     fn pane_space(&self, pane: &str) -> Option<&Space> {
         let space_of = wheel_proto::parse_view_address(pane).map(|(space, _, _)| space);
-        self.spaces.iter().find(|s| space_of.map_or_else(|| s.all().any(|l| l.id == pane), |id| s.id == id))
+        space_of.map_or_else(|| self.spaces.holding(pane), |id| self.spaces.iter().find(|s| s.id == id))
     }
 
     /// Runs pane `pane`'s script afresh, ending the run it had: a check's clean start. False when
@@ -211,7 +211,7 @@ impl Client {
             let (plugin, entry) = parts(self.strip_artifacts.get(&Some(space.clone())).or_else(|| self.strip_artifacts.get(&None)))?;
             return Some(wheel_proto::row_address(&space, &plugin, &entry));
         }
-        let (space, pane) = self.spaces.iter().find_map(|s| s.all().find(|l| l.agent.as_deref() == Some(scope)).map(|l| (s.id.clone(), l.id.clone())))?;
+        let (space, pane) = self.spaces.showing(scope).next().and_then(|l| Some((self.spaces.holding(&l.id)?.id.clone(), l.id.clone())))?;
         let (plugin, entry) = parts(self.footer_artifacts.get(&Some(space)).or_else(|| self.footer_artifacts.get(&None)))?;
         Some(wheel_proto::footer_address(&pane, &plugin, &entry))
     }

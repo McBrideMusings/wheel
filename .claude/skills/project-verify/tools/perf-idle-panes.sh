@@ -56,6 +56,9 @@ report idle "$IDLE"
 check "typing draws the chat typed into ($(drew "$TYPED" "$A"))" test "$(drew "$TYPED" "$A")" -ge $((TYPE_SECS * 5))
 check "a reply draws the chat it is in ($(drew "$REPLIED" "$A"))" test "$(drew "$REPLIED" "$A")" -ge "$TURNS"
 
+check "typing draws each chat beside it at most 5 times ($(beside "$TYPED"))" test "$(beside "$TYPED")" -le 5
+check "$TURNS replies draw each chat beside them at most $((TURNS * 8)) times ($(beside "$REPLIED"))" test "$(beside "$REPLIED")" -le $((TURNS * 8))
+
 # The first chat holds a card for the second pane, so it shows that agent's name, last reply and request.
 B="${P[1]}"
 w agent card --agent "$A" --pane "$B" >/dev/null; sleep 2

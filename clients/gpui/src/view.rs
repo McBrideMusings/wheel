@@ -72,7 +72,7 @@ mod sidebar;
 mod sound;
 mod cached;
 pub(crate) mod sidebar_view;
-pub(crate) mod term_feed;
+mod redraw;
 mod switcher;
 mod title;
 mod toasts;
@@ -303,7 +303,7 @@ pub struct Client {
     /// The task feeding this window its subscription's events (`crate::pump`); a new one drops it.
     pump: Option<gpui::Task<()>>,
     term_pump: Option<gpui::Task<()>>,
-    spaces: Vec<Space>,
+    pub spaces: Spaces,
     /// The space shown: kept across layouts by id.
     space_id: Option<String>,
     /// Ratios being dragged, until the daemon confirms them in its next layout.
@@ -514,8 +514,10 @@ pub struct Client {
     bodies: body::Bodies,
     /// The sidebar's cached view, made on its first frame.
     sidebar_view: Option<sidebar_view::Sidebar>,
-    /// The view a terminal's output notifies instead of the client, made on the first frame.
-    pub(crate) term_feed: Option<gpui::Entity<term_feed::TermFeed>>,
+    /// The view a change that reaches few chats redraws the window through (`redraw`), made on the first frame.
+    frame_view: Option<gpui::Entity<redraw::Frame>>,
+    /// The timer that moves the clocks of the running tasks on screen.
+    task_clock: Option<gpui::Task<()>>,
     /// In a hidden window, the timer that draws the grid motion's next frame.
     motion_clock: Option<gpui::Task<()>>,
     /// The agents list's rows in motion (`agent_motion`), and whether the last frame left any moving.
@@ -793,6 +795,15 @@ type Parsed = RefCell<HashMap<(String, usize), (String, (u64, u64), bool, Rc<Vec
 /// Syntax colours by (language, code); none for a language `syntect` does not know.
 pub use wheel_views::chat::{Drawn, Highlights, Pos, Selection};
 
+/// What an event from the connection changed.
+pub enum Took {
+    /// The spaces and their panes.
+    Layout,
+    /// This agent's conversation, and nothing else.
+    Agent(String),
+    Other,
+}
+
 /// The state of the connection to wheeld.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Link {
@@ -819,11 +830,11 @@ impl Client {
         let toast_sources = crate::toasts::Sources { server_restart_available: server::with(|s| s.control.available()).unwrap_or(false), ..Default::default() };
         let popped_frames = crate::popped::Frames::shared((!hidden).then(|| crate::popped::Frames::default_file(&endpoint.ws)));
         Self {
-            win: WindowState::default(), parked: false, switching_to: None, resets: 0, attaches: 0, native, hidden, window_id, sessions: vec![], session_id: prefer_session, reported: None, focused_space: None, space_focus: HashMap::new(), out, endpoint, spaces: vec![], space_id: prefer_space, overrides: HashMap::new(), zoomed: HashMap::new(), pending_zoom: None, motion: None, motion_hold: None, grid_drawn: HashMap::new(), ring: Default::default(), drawn_now: HashSet::new(), last_sizes: HashMap::new(), solo: None, terms: Default::default(), reduce_motion: false, unzoomed: None, zoom_fade: false, drag: None,
+            win: WindowState::default(), parked: false, switching_to: None, resets: 0, attaches: 0, native, hidden, window_id, sessions: vec![], session_id: prefer_session, reported: None, focused_space: None, space_focus: HashMap::new(), out, endpoint, spaces: Spaces::default(), space_id: prefer_space, overrides: HashMap::new(), zoomed: HashMap::new(), pending_zoom: None, motion: None, motion_hold: None, grid_drawn: HashMap::new(), ring: Default::default(), drawn_now: HashSet::new(), last_sizes: HashMap::new(), solo: None, terms: Default::default(), reduce_motion: false, unzoomed: None, zoom_fade: false, drag: None,
             popped_frames, card_drag: None, toast_frames: Rc::default(), popovers: Rc::default(), card_frames: vec![], toast_motion: crate::toast_motion::Stack::new(crate::motion::duration().as_millis() as u64), toast_widths: Rc::default(), toast_clock: None, tray_store: crate::tray::Store::shared((!hidden).then(crate::tray::Store::default_file)), header_layout: crate::pane_header::Store::shared((!hidden).then(crate::pane_header::Store::default_file)), tray_open: None, tray_drag: None, tray_move: None,
             native_panes: vec![], awaiting_layout: true, opened: HashMap::new(), web_warmed: false, placed: HashMap::new(), pages: HashMap::new(), transcripts: HashMap::new(), columns: HashMap::new(), row_texts: RefCell::default(), frames: 0, follows_focus: false, attached: HashSet::new(), focus: Focus::default(), key_down: None, drafts: HashMap::new(), keys: Default::default(), pickers: HashMap::new(), pane_chips: Default::default(), link_chips: Default::default(), link_icons: HashMap::new(), attachments: HashMap::new(), file_drag: None, editing: HashMap::new(), sending_now: HashSet::new(), agent_reqs: HashMap::new(), composer_errors: HashMap::new(), spoken_reqs: HashMap::new(), unsent: HashMap::new(), inputs: HashMap::new(), fields: HashMap::new(), stale_inputs: HashSet::new(), handle, link: Link::Connecting,
             drawn: Rc::default(), pictures: Rc::default(), selection: None, text_pane: None, pending_down: None, pending_move: None, pending_up: false, links: links::LinkState::default(), chat_types: HashMap::default(), interface_type: None, chat_layouts: HashMap::default(), chat_open: HashMap::default(), highlights: RefCell::default(), wraps: Default::default(), images: images::ImageState::default(), files: files::FilesState::default(), diagrams: diagrams::Diagrams::default(), charts: charts::Charts::default(), parsed: RefCell::default(),
-            status_dots: status::all_ranks(), settings_asked: HashSet::new(), strip_artifacts: HashMap::new(), footer_artifacts: HashMap::new(), footer_items: HashMap::new(), composer_looks: HashMap::new(), composer_placeholders: HashMap::new(), talk_hold: Default::default(), agents: vec![], raw_context: HashSet::new(), menu: None, menu_at: 0, zone_cache: RefCell::default(), controls: Rc::default(), card_slots: Rc::default(), bodies: body::Bodies::default(), sidebar_view: None, term_feed: None, motion_clock: None, agents_motion: RefCell::default(), agents_moving: Default::default(), agents_ambient: Default::default(), agents_clock: None, note_fades: RefCell::default(), metrics: Rc::default(), card_last: Rc::default(), card_views: HashMap::new(), card_panes: HashSet::new(), card_holders: HashMap::new(), card_open: HashSet::new(), footer_overlay: false, presses: vec![], pane_pickers: HashMap::new(), artifacts: HashMap::new(), artifact_reqs: HashMap::new(), artifact_errors: HashMap::new(), next_req: 100_000,
+            status_dots: status::all_ranks(), settings_asked: HashSet::new(), strip_artifacts: HashMap::new(), footer_artifacts: HashMap::new(), footer_items: HashMap::new(), composer_looks: HashMap::new(), composer_placeholders: HashMap::new(), talk_hold: Default::default(), agents: vec![], raw_context: HashSet::new(), menu: None, menu_at: 0, zone_cache: RefCell::default(), controls: Rc::default(), card_slots: Rc::default(), bodies: body::Bodies::default(), sidebar_view: None, frame_view: None, task_clock: None, motion_clock: None, agents_motion: RefCell::default(), agents_moving: Default::default(), agents_ambient: Default::default(), agents_clock: None, note_fades: RefCell::default(), metrics: Rc::default(), card_last: Rc::default(), card_views: HashMap::new(), card_panes: HashSet::new(), card_holders: HashMap::new(), card_open: HashSet::new(), footer_overlay: false, presses: vec![], pane_pickers: HashMap::new(), artifacts: HashMap::new(), artifact_reqs: HashMap::new(), artifact_errors: HashMap::new(), next_req: 100_000,
             browsers: HashMap::new(), plugins: Default::default(), embed_slots: HashMap::new(), plugin_copied: vec![], plugin_revealed: vec![], servers_served: None, plugin_menu: Default::default(), settings_menu: Default::default(), plugin_panels: Default::default(), plugin_inspects: vec![], footer_drawn: HashMap::new(), strip_drawn: None, plugin_packages: HashMap::new(), plugin_reqs: HashMap::new(), plugins_asked: HashMap::new(), plugins_due: None, plugins_timer: false, address_edit: None, open_reqs: HashMap::new(), item_actions: HashMap::new(),
             keymap: Keymap::default(), keybind: String::new(), command_palette: None, palette_scroll: gpui::ScrollHandle::new(), recent_dirs: vec![], palette_artifacts: vec![], folder_target: None, picker_card: None, palette_reqs: commands::PaletteReqs::default(),
             shortcuts_open: false, confirmation: None, asking: None, routed: vec![], actions_log: vec![], close_window_requested: false,
@@ -849,16 +860,16 @@ impl Client {
         }
     }
 
-    /// Take one thing the connection reported. Returns true when it was a layout.
-    pub fn on_event(&mut self, event: Event) -> bool {
-        let layout = self.take_event(event);
+    /// Take one thing the connection reported.
+    pub fn on_event(&mut self, event: Event) -> Took {
+        let took = self.take_event(event);
         self.sync_voice_working();
-        layout
+        took
     }
 
-    fn take_event(&mut self, event: Event) -> bool {
+    fn take_event(&mut self, event: Event) -> Took {
         if let Event::Message(message) = &event && self.on_settings_poll(message.as_ref()) {
-            return false;
+            return Took::Other;
         }
         match event {
             Event::Message(message) => match crate::layout::parse_layout(&message) {
@@ -915,43 +926,43 @@ impl Client {
                         // The strip needs a reading: ask for one unless the last is recent (askUsage(dueOnly: true)).
                         self.refresh_usage(true);
                     }
-                    true
+                    Took::Layout
                 }
                 None => {
                     if self.on_conversations_message(message.as_ref()) || self.on_earlier_message(message.as_ref()) || self.on_pane_info_message(message.as_ref()) || self.on_sidebar_reply(message.as_ref()) || self.on_pane_reply(message.as_ref()) || self.on_close_reply(message.as_ref()) || self.on_title_message(message.as_ref()) || self.on_settings_reply(message.as_ref()) || self.on_palette_reply(message.as_ref()) || self.on_toast_message(message.as_ref()) || self.on_procs_message(message.as_ref()) || self.on_plugin_message(message.as_ref()) || self.on_running_message(message.as_ref()) || self.on_files_message(message.as_ref()) || self.on_feed_message(message.as_ref()) {
-                        return false;
+                        return Took::Other;
                     }
                     match message.as_ref() {
                         ServerMsg::StatusChanged { space, pane, status, space_status } => {
-                            apply_status(&mut self.spaces, space, pane.as_deref(), status.clone(), space_status.clone());
-                            return false;
+                            self.spaces.apply_status(space, pane.as_deref(), status.clone(), space_status.clone());
+                            return Took::Other;
                         }
                         // `pane_reload`: a web pane's page opens again, a browser reloads its page, a plugin pane runs its script from the top.
-                        ServerMsg::PaneReload { .. } if self.parked => return false,
+                        ServerMsg::PaneReload { .. } if self.parked => return Took::Other,
                         ServerMsg::PaneReload { pane } => {
                             self.reload_shown(pane);
-                            return false;
+                            return Took::Other;
                         }
                         ServerMsg::FileChanged { path, cwd, resolved, found } => {
                             self.on_file_changed(cwd.as_deref().unwrap_or_default(), path, resolved, *found);
-                            return false;
+                            return Took::Other;
                         }
                         ServerMsg::FilePeek { req, path, found, watched, .. } => {
                             self.on_file_probe(*req, path, *found, *watched);
-                            return false;
+                            return Took::Other;
                         }
                         ServerMsg::Plugins { req, plugins } => {
                             if let Some(space) = self.plugin_reqs.remove(req) {
                                 self.plugin_packages.insert(space, plugins.clone());
                             }
-                            return false;
+                            return Took::Other;
                         }
                         ServerMsg::Artifacts { req, artifacts, .. } => {
                             if let Some(space) = self.artifact_reqs.remove(req) {
                                 self.artifact_errors.remove(&space);
                                 self.artifacts.insert(space, artifacts.clone());
                             }
-                            return false;
+                            return Took::Other;
                         }
                         ServerMsg::Error { req: Some(req), message, .. } => {
                             self.on_lease_refused(*req, message);
@@ -973,19 +984,19 @@ impl Client {
                             if let Some((pane, text)) = self.open_reqs.remove(req) {
                                 self.native.browser(&pane, "refused", serde_json::json!({"text": text, "message": message}));
                             }
-                            return false;
+                            return Took::Other;
                         }
                         // wheeld read typed text as a page: the pane goes there, even when it is already on it.
                         ServerMsg::Opened { req, pane, url } => {
                             if self.open_reqs.remove(req).is_some() {
                                 self.native.browser(pane, "opened", serde_json::json!({"url": url}));
                             }
-                            return false;
+                            return Took::Other;
                         }
                         // A parked client shows no pane and draws no frame: wheeld hears so at once.
                         ServerMsg::RenderPane { id, .. } if self.parked => {
                             self.send(&ClientMsg::RenderRefused { id: *id, message: "not shown".into() });
-                            return false;
+                            return Took::Other;
                         }
                         // `wheel pane shot`: GPUI's own drawing of a pane this window draws now, or a page
                         // view's render. A pane it does not draw is refused, and when no window draws it
@@ -1008,7 +1019,7 @@ impl Client {
                             } else if !(drawn && self.render_opened_for_wheeld(*id, pane)) {
                                 self.send(&ClientMsg::RenderRefused { id: *id, message: "not shown".into() });
                             }
-                            return false;
+                            return Took::Other;
                         }
                         ServerMsg::Settings { req, settings, space } => {
                             // A space's terminals draw from its `terminal.*` settings.
@@ -1071,7 +1082,7 @@ impl Client {
                             if home_changed {
                                 self.send(&ClientMsg::Status { req: None });
                             }
-                            return false;
+                            return Took::Other;
                         }
                         // wheeld is restarting, or stopping for good: a stop this app asked for is
                         // the second; anything else is waited for instead of being called a crash.
@@ -1080,7 +1091,7 @@ impl Client {
                             if self.on_local_server() {
                                 server::stopping();
                             }
-                            return false;
+                            return Took::Other;
                         }
                         ServerMsg::AgentQueued { req, agent, turn } => {
                             // A busy agent's reload is answered this way too.
@@ -1122,7 +1133,11 @@ impl Client {
                     {
                         self.voice_turn_ended(agent);
                     }
-                    false
+                    match &*message {
+                        ServerMsg::Agent { agent, .. } | ServerMsg::AgentStateChanged { agent, .. } | ServerMsg::AgentContext { agent, .. }
+                        | ServerMsg::AgentFooter { agent, .. } | ServerMsg::AgentConfig { agent, .. } | ServerMsg::AgentCommands { agent, .. } => Took::Agent(agent.clone()),
+                        _ => Took::Other,
+                    }
                 }
             },
             Event::Up(endpoint) => {
@@ -1150,7 +1165,7 @@ impl Client {
                     }
                     // The layout we hold is the old daemon's: its terminal ids mean nothing to the
                     // new one. Nothing opens until the layout that follows this event arrives.
-                    self.spaces.clear();
+                    self.spaces = Spaces::default();
                     self.sessions.clear();
                     self.reported = None;
                     self.overrides.clear();
@@ -1201,7 +1216,7 @@ impl Client {
                 self.send(&ClientMsg::SettingsLs { req: Some(req), space: None });
                 self.ask_space_settings();
                 self.settings_reconnected();
-                false
+                Took::Other
             }
             Event::Down(reason) => {
                 self.drop_feeds();
@@ -1213,19 +1228,19 @@ impl Client {
                 self.win.after_switch = None;
                 server::link(&self.endpoint, false);
                 self.drop_earlier();
-                false
+                Took::Other
             }
             // The sidebar draws it from the directory's record.
-            Event::Failed(_) => false,
+            Event::Failed(_) => Took::Other,
             // `crate::deliver_to` takes both before any client hears them (`alone.rs`).
-            Event::DrawAlone { .. } | Event::Inspect { .. } => false,
+            Event::DrawAlone { .. } | Event::Inspect { .. } => Took::Other,
             Event::Refused { op } => {
                 // A feature sent an op without asking `server_has`: the connection held it back and
                 // answers its request with an error. The notice makes the missing gate seen.
                 self.log(format!("refused `{op}`: wheeld did not list it, and a feature sent it without checking server_has"));
                 let text = wheel_proto::Refused { op: op.clone() }.to_string();
                 self.post(crate::toasts::Toast::posted(format!("refused:{op}"), crate::toasts::Level::Error, text, None));
-                false
+                Took::Other
             }
             Event::Incompatible { server, client } => {
                 // The link is not up: wheeld's frames are at another compatibility level and are
@@ -1242,9 +1257,9 @@ impl Client {
                 // A window that was up on a newer wheeld shows nothing of it: the older one's
                 // layout is not read, so the old one's panes would be stale. The next `Up` applies
                 // a layout again.
-                self.spaces.clear();
+                self.spaces = Spaces::default();
                 self.sessions.clear();
-                false
+                Took::Other
             }
         }
     }
@@ -1256,7 +1271,7 @@ impl Client {
         let old_root = self.space().map(|s| s.root.clone());
         // Read the outgoing layout too: it names the agents whose composers are about to move.
         self.keys.learn(&self.spaces);
-        self.spaces = layout.spaces;
+        self.spaces = layout.spaces.into();
         for key in self.keys.learn(&self.spaces) {
             // wheeld deleted the pane's uploads with the old agent; the chips send again.
             if let Some(tray) = self.attachments.get_mut(&key) {
@@ -1267,6 +1282,7 @@ impl Client {
         if self.parked {
             self.close_unkept_views();
         }
+        self.drop_closed_agents();
         self.sync_card_agents();
         self.sessions = layout.sessions;
         let dragged = std::mem::take(&mut self.overrides);
@@ -1297,12 +1313,12 @@ impl Client {
         self.ask_space_settings();
         // Every empty pane has a picker, its field focused from the moment the pane is empty; a
         // pane that stops being empty drops its query.
-        let kinds: HashMap<String, String> = self.spaces.iter().flat_map(|s| s.shown()).map(|l| (l.id.clone(), l.kind.clone())).collect();
+        let kinds: HashMap<String, String> = self.spaces.shown().map(|l| (l.id.clone(), l.kind.clone())).collect();
         self.pane_pickers.retain(|pane, _| kinds.get(pane).is_some_and(|k| k == "empty"));
         for (pane, _) in kinds.iter().filter(|(_, k)| *k == "empty") {
             self.pane_pickers.entry(pane.clone()).or_default();
         }
-        for leaf in self.spaces.iter().flat_map(|s| s.shown()).filter(|l| l.kind == "browser") {
+        for leaf in self.spaces.shown().filter(|l| l.kind == "browser") {
             if self.opened.get(&leaf.id).map(String::as_str) == Some("browser")
                 && let Some(url) = &leaf.url
             {
@@ -1534,7 +1550,7 @@ impl Client {
     }
     /// Whether `pane` is the only pane of a popped card, whose header then moves the card.
     pub fn alone_in_card(&self, pane: &str) -> bool {
-        self.space_holding(pane).and_then(|s| s.popped.iter().find(|t| t.holds(pane))).is_some_and(|t| leaves_of(t).len() == 1)
+        self.spaces.holding(pane).and_then(|s| s.popped.iter().find(|t| t.holds(pane))).is_some_and(|t| leaves_of(t).len() == 1)
     }
     /// The pointer at (`x`, `y`) with a card held. A header press moves the card only once the
     /// pointer has gone `DRAG_DISTANCE`, so a click on the header stays a click.
@@ -1578,10 +1594,8 @@ impl Client {
             let pane = drag.pane.clone();
             self.send_layout(|req| ClientMsg::PaneSetFrame { req: Some(req), pane, frame });
             // Drawn where it was left at once, not a round trip later; wheeld's next layout replaces it.
-            if let Some(space) = self.spaces.iter_mut().find(|s| Some(&s.id) == self.space_id.as_ref()) {
-                for leaf in leaves_of(&tree) {
-                    space.frames.insert(leaf.id.clone(), left);
-                }
+            if let Some(space) = &self.space_id {
+                self.spaces.set_frame(space, &leaves_of(&tree), left);
             }
         }
         self.log(format!("popped card {}: {} to ({:.0},{:.0}) {:.0}x{:.0}", drag.pane, if drag.resize { "resized" } else { "moved" }, left.x, left.y, left.w, left.h));
@@ -1723,7 +1737,7 @@ impl Client {
     }
     /// The status the daemon holds for `pane`, whichever space holds it.
     pub fn pane_status(&self, pane: &str) -> Option<PaneStatus> {
-        self.spaces.iter().flat_map(|s| s.shown()).find(|l| l.id == pane).and_then(|l| l.status.clone())
+        self.spaces.shown_pane(pane).and_then(|l| l.status.clone())
     }
     /// The marks the shown space's chip draws, by rank, and how many more it counts.
     pub fn space_marks(&self) -> (Vec<&'static str>, usize) {
@@ -1766,7 +1780,7 @@ impl Client {
     /// What `agent`'s context ring reads beside it: the percent, or the raw figures after a click.
     pub fn context_text(&self, agent: &str) -> Option<String> {
         let t = self.transcripts.get(agent)?;
-        let pane = self.spaces.iter().find_map(|s| s.shown().find(|l| l.agent.as_deref() == Some(agent)).map(|l| l.id.clone()))?;
+        let pane = self.spaces.shown_agent(agent)?.id.clone();
         Some(context_text(Some(t), self.raw_context.contains(&pane)))
     }
     /// The config controls for `agent` as drawn, (option id, text), in order.
@@ -2329,6 +2343,19 @@ impl Client {
             }
         }
     }
+    /// Forget each agent no pane shows any more, and stop its stream.
+    fn drop_closed_agents(&mut self) {
+        let gone: Vec<String> = self.transcripts.keys().filter(|a| !self.spaces.holds_agent(a)).cloned().collect();
+        for agent in gone {
+            self.transcripts.remove(&agent);
+            self.earlier.remove(&agent);
+            self.chat_open.remove(&agent);
+            self.parsed.get_mut().retain(|(a, _), _| *a != agent);
+            if self.attached.remove(&agent) && self.server_has("agent_detach") {
+                self.send(&ClientMsg::AgentDetach { agent });
+            }
+        }
+    }
     /// The agents of `leaves`' agent panes.
     fn agents_of<'a>(leaves: impl IntoIterator<Item = &'a Placed>) -> Vec<String> {
         leaves.into_iter().filter(|p| p.leaf.kind == "agent").filter_map(|p| p.leaf.agent.clone()).collect()
@@ -2883,11 +2910,7 @@ impl Client {
             return Some("browser".to_owned());
         }
         let page = leaf.served_page()?;
-        Some(format!("web:{}:{}:{}:{}", page.scope, page.name, page.path, self.space_of(&leaf.id).and_then(|s| s.pane_dir(&leaf.id)).unwrap_or_default()))
-    }
-    /// The space holding `pane`, on screen or not.
-    pub(super) fn space_of(&self, pane: &str) -> Option<&Space> {
-        self.spaces.iter().find(|s| s.all().any(|l| l.id == pane))
+        Some(format!("web:{}:{}:{}:{}", page.scope, page.name, page.path, self.spaces.holding(&leaf.id).and_then(|s| s.pane_dir(&leaf.id)).unwrap_or_default()))
     }
     /// Whether `leaf` has no native view yet, or one of another kind.
     fn native_view_waits(&self, leaf: &Leaf) -> bool {
@@ -2900,7 +2923,7 @@ impl Client {
         ViewGate {
             parked: self.parked,
             pane_isolated: self.quarantine.isolates_pane(pane),
-            space_isolated: self.space_of(pane).is_some_and(|s| self.quarantine.isolates_space(&s.id)),
+            space_isolated: self.spaces.holding(pane).is_some_and(|s| self.quarantine.isolates_space(&s.id)),
             grid_off: self.grid_off(),
             server_stopped: !self.is_little() && self.server_stopped_notice(),
             incompatible: matches!(self.link, Link::Incompatible { .. }),
@@ -2919,7 +2942,7 @@ impl Client {
             "browser" => self.native.open_browser(&leaf.id, leaf.url.as_deref().unwrap_or("about:blank"), self.endpoint.remote.as_ref().map(|r| r.id.as_str())),
             _ => {
                 let Some(page) = leaf.served_page() else { return };
-                let space = self.space_of(&leaf.id);
+                let space = self.spaces.holding(&leaf.id);
                 let cwd = space.and_then(|s| s.pane_dir(&leaf.id)).unwrap_or_default();
                 self.native.open_artifact(&leaf.id, &page, space.map(|s| s.id.as_str()), cwd, &self.endpoint.daemon());
             }
@@ -2947,7 +2970,7 @@ impl Client {
         }
         self.reload_plugin(pane);
         self.files_reload(pane);
-        if self.leaf(pane).is_some_and(|l| l.kind == "settings") {
+        if self.spaces.shown_pane(pane).is_some_and(|l| l.kind == "settings") {
             self.ask_settings();
         }
     }
@@ -3038,7 +3061,7 @@ impl Client {
             }
         }
         // A pinned pane's page loads with no window showing it, hidden, and stays (`pane_pin`).
-        let pinned: Vec<Leaf> = self.spaces.iter().flat_map(|s| s.all()).filter(|l| l.pinned && self.native_view_kind(l).is_some()).cloned().collect();
+        let pinned: Vec<Leaf> = self.spaces.all().filter(|l| l.pinned && self.native_view_kind(l).is_some()).cloned().collect();
         let server = self.endpoint.server().to_owned();
         if self.solo.is_none() && !self.is_little() {
             for leaf in &pinned {
@@ -3068,8 +3091,7 @@ impl Client {
             self.placed.insert(id, (rect, true, vec![], 1.));
         }
         self.close_unkept_views();
-        let alive: HashSet<&str> = self.spaces.iter().flat_map(|s| s.shown()).map(|l| l.id.as_str()).collect();
-        if self.address_edit.as_ref().is_some_and(|(pane, _)| !alive.contains(pane.as_str())) {
+        if self.address_edit.as_ref().is_some_and(|(pane, _)| self.spaces.shown_pane(pane).is_none()) {
             self.address_edit = None;
         }
         // A pane gone or of another kind ends its script.
@@ -3241,7 +3263,7 @@ impl Client {
         let card_w = box_w - 2. * PAD;
         let card_h = self.card_height(agent, body, fit.height, card_w);
         let card = agent.and_then(|a| self.composer_perm(a).map(|(position, perm)| (a, position, perm))).map(|(a, position, perm)| {
-            let foreign = (perm.agent != a).then(|| self.spaces.iter().flat_map(|s| s.all()).find(|l| l.agent.as_deref() == Some(perm.agent.as_str())).map_or(perm.agent.clone(), |l| self.pane_label(l)));
+            let foreign = (perm.agent != a).then(|| self.spaces.showing(perm.agent.as_str()).next().map_or(perm.agent.clone(), |l| self.pane_label(l)));
             self.mcp_width.set(card_w);
             let mcp = self.perm_mcp(perm, card_w);
             let logo = self.mcp_logo(perm, cx);
@@ -3399,13 +3421,13 @@ impl Client {
     }
     /// Every pane body draws again on the next frame.
     pub fn invalidate_bodies(&mut self, cx: &mut App) {
-        self.bodies.invalidate(cx);
+        self.bodies.mark(|_| true, |_| true, cx);
     }
     /// The window was notified: every agent body draws again, and each plugin page whose own
     /// state changed since the last notify.
     pub fn invalidate_changed_bodies(&mut self, cx: &mut App) {
         let changed = self.plugins.take_changed();
-        self.bodies.invalidate_where(changed, cx);
+        self.bodies.mark(|_| true, changed, cx);
     }
     fn pane_element(&mut self, p: &Placed, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
         let r = p.rect;
@@ -3633,16 +3655,13 @@ impl Render for Client {
         self.win.viewport = (f32::from(v.width), f32::from(v.height));
         self.win.fullscreen = window.is_fullscreen();
         self.sync_tasks();
-        if self.any_task_running() {
-            self.redraw_in(1000, cx);
-        }
         // A file drag that left the window (GPUI's `FileDropEvent::Exited` sends no mouse event)
         // leaves no files held over a composer.
         if !cx.has_active_drag() && self.file_drag.is_some() {
             self.set_file_drag(None, cx);
         }
         // Voice mode ends once its pane is gone; off screen it floats (`voice_float`) and goes on.
-        if self.voice.as_ref().is_some_and(|s| !self.spaces.iter().any(|sp| sp.all().any(|l| l.id == s.pane))) {
+        if self.voice.as_ref().is_some_and(|s| self.spaces.holding(&s.pane).is_none()) {
             self.close_voice();
         }
         // Before the layers: a motion ending between the two would let `sync_terms` send the
@@ -3693,11 +3712,10 @@ impl Render for Client {
         self.drawn_now = leaves.iter().map(|p| p.leaf.id.clone()).collect();
         if self.solo.is_none() {
             self.last_sizes.extend(leaves.iter().map(|p| (p.leaf.id.clone(), (p.rect.w, p.rect.h))));
-            let all: HashSet<&str> = self.spaces.iter().flat_map(|s| s.all()).map(|l| l.id.as_str()).collect();
-            self.last_sizes.retain(|pane, _| all.contains(pane.as_str()));
+            self.last_sizes.retain(|pane, _| self.spaces.holding(pane).is_some());
         }
         let mut warmed = false;
-        if self.spaces.iter().any(|s| s.all().any(|l| l.kind == "browser" || l.served_page().is_some())) {
+        if self.spaces.all().any(|l| l.kind == "browser" || l.served_page().is_some()) {
             // Started after this frame, which then makes no view: the two never share a frame.
             warmed = !std::mem::replace(&mut self.web_warmed, true);
             if warmed {
@@ -3829,7 +3847,7 @@ impl Render for Client {
         self.controls.clear(scoped::SHELL);
         self.bodies.begin_frame();
         let little = self.is_little();
-        root = root.child(self.term_feed.get_or_insert_with(|| cx.new(|_| term_feed::TermFeed)).clone());
+        root = root.child(self.frame_view.get_or_insert_with(|| cx.new(|_| redraw::Frame)).clone());
         if little {
             root = root.child(self.little_strip(cx));
         } else {
@@ -3987,7 +4005,7 @@ stages.mark("chrome");
         self.sync_settings_window(cx);
         self.sync_settings_pane();
         if let Some(c) = &self.confirmation {
-            let marks = c.rows.iter().map(|(pane, _)| self.leaf(pane).map(|l| self.pane_tile(crate::header::tile(&l), 14., 4., 8., cx))).collect();
+            let marks = c.rows.iter().map(|(pane, _)| self.spaces.shown_pane(pane).map(|l| self.pane_tile(crate::header::tile(&l), 14., 4., 8., cx))).collect();
             root = root.child(commands::confirmation_overlay(c, marks, w, h, Client::answer_confirmation, cx));
         }
         if let Some(card) = self.session_name_overlay(w, h, cx) {
@@ -4021,6 +4039,7 @@ stages.mark("chrome");
         });
         // A pane no longer drawn takes its body and what that body recorded with it.
         let bodies = self.bodies.end_frame();
+        self.tick_tasks(cx);
         let live = |scope: &str| scope == scoped::SHELL || bodies.contains(scope);
         self.controls.retain_scopes(live);
         self.drawn.retain_scopes(live);

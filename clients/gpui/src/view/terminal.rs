@@ -252,7 +252,7 @@ impl Client {
             self.terms.blink_from = Some(Instant::now());
         }
         if !self.awaiting_layout {
-            let alive: HashSet<&str> = self.spaces.iter().flat_map(|s| s.shown()).chain(self.solo_leaf()).filter_map(|l| l.term.as_deref()).chain(embedded.iter().map(String::as_str)).collect();
+            let alive: HashSet<&str> = self.spaces.shown().chain(self.solo_leaf()).filter_map(|l| l.term.as_deref()).chain(embedded.iter().map(String::as_str)).collect();
             let gone: Vec<String> = self.terms.models.keys().filter(|t| !alive.contains(t.as_str())).cloned().collect();
             for term in gone {
                 if let Some(model) = self.terms.models.remove(&term) {
@@ -261,7 +261,7 @@ impl Client {
                 self.terms.texts.remove(&term);
                 self.terms.sent_grids.remove(&term);
             }
-            let panes: HashSet<&str> = self.spaces.iter().flat_map(|s| s.shown()).map(|l| l.id.as_str()).chain(drawn.iter().map(String::as_str)).collect();
+            let panes: HashSet<&str> = self.spaces.shown().map(|l| l.id.as_str()).chain(drawn.iter().map(String::as_str)).collect();
             self.terms.panes.retain(|id, _| panes.contains(id.as_str()));
         }
         for msg in out {

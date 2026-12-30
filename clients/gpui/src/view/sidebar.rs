@@ -859,7 +859,7 @@ impl Client {
     /// (AppModel.movePaneDrag). Over this window's grid showing the pane's space, its drop zones.
     pub fn move_pane_drag(&mut self, x: f32, y: f32) {
         let Some(pane) = self.pane_drag.as_ref().map(|d| d.pane.clone()) else { return };
-        let home = self.space_holding(&pane).map(|s| s.id.clone());
+        let home = self.spaces.holding(&pane).map(|s| s.id.clone());
         let (target, screen) = match &self.pane_out.world {
             Some(world) => {
                 let (gx, gy) = (world.origin.0 + x, world.origin.1 + y);
@@ -1043,7 +1043,7 @@ impl Client {
             PANE_APP.with(|a| a.borrow_mut().pending = None);
             return;
         }
-        let Some(space) = self.space_holding(&pending.pane).map(|s| s.id.clone()).filter(|s| Some(s) != pending.home.as_ref()) else { return };
+        let Some(space) = self.spaces.holding(&pending.pane).map(|s| s.id.clone()).filter(|s| Some(s) != pending.home.as_ref()) else { return };
         PANE_APP.with(|a| a.borrow_mut().pending = None);
         cx.defer(move |cx| if let Some(h) = crate::window_handle(&me) {
             let _ = h.update(cx, |c, _, cx| {
@@ -1115,7 +1115,7 @@ impl Client {
         });
     }
     fn expect_new_space(&mut self, pane: &str, window: String, little: Option<Option<(f32, f32)>>) {
-        let home = self.space_holding(pane).map(|s| s.id.clone());
+        let home = self.spaces.holding(pane).map(|s| s.id.clone());
         let pending = PendingNewSpace { pane: pane.to_owned(), home, window, little, at: settings::now_ms(), req: None };
         PANE_APP.with(|a| {
             let mut a = a.borrow_mut();
@@ -1319,8 +1319,8 @@ impl Client {
     }
     /// Edit `pane`'s name in its header, starting from the name it shows.
     pub fn begin_pane_rename(&mut self, pane: &str) {
-        let Some(space) = self.space_holding(pane).map(|s| s.id.clone()) else { return };
-        let Some(leaf) = self.leaf(pane) else { return };
+        let Some(space) = self.spaces.holding(pane).map(|s| s.id.clone()) else { return };
+        let Some(leaf) = self.spaces.shown_pane(pane).cloned() else { return };
         self.close_pane_menu();
         self.cancel_name_edit();
         self.leave_sidebar_filter();
@@ -1357,10 +1357,10 @@ impl Client {
             Err(why) => self.rename.as_mut().unwrap().error = Some(why),
             Ok(name) if rename.pane.is_some() => {
                 let pane = rename.pane.clone().unwrap();
-                let leaf = self.leaf(&pane);
+                let leaf = self.spaces.shown_pane(&pane);
                 let held = leaf.as_ref().and_then(|l| l.name.clone()).unwrap_or_default();
                 // The draft starts from the title; sent unchanged it would pin the title as a name.
-                let title = leaf.and_then(|l| l.title).unwrap_or_default();
+                let title = leaf.and_then(|l| l.title.clone()).unwrap_or_default();
                 if held == name || (held.is_empty() && name == title) {
                     self.rename = None;
                     return;

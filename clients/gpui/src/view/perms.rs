@@ -20,7 +20,7 @@ impl Client {
     }
     /// The request the agent pane `pane` draws above its composer (`composer_perm`), with its place among them all.
     pub fn perm_for_pane(&self, pane: &str) -> Option<(usize, &PermInfo)> {
-        let leaf = self.spaces.iter().flat_map(|s| s.shown()).find(|l| l.id == pane && l.kind == "agent")?;
+        let leaf = self.spaces.shown_pane(pane).filter(|l| l.kind == "agent")?;
         self.composer_perm(leaf.agent.as_deref()?)
     }
     /// The request an agent pane draws above its composer, with its place among them all: its own
@@ -30,7 +30,7 @@ impl Client {
         let carded: Vec<&str> = self.transcripts.get(agent).map(|t| t.rows.iter().filter_map(|r| match &r.kind {
             wheel_gpui_core::transcript::Kind::Card(wheel_proto::CardRef::Pane { pane }) => Some(pane.as_str()),
             _ => None,
-        }).filter_map(|pane| self.spaces.iter().flat_map(|s| s.all()).find(|l| l.id == pane && l.kind == "agent").and_then(|l| l.agent.as_deref())).collect()).unwrap_or_default();
+        }).filter_map(|pane| self.spaces.pane(pane).filter(|l| l.kind == "agent").and_then(|l| l.agent.as_deref())).collect()).unwrap_or_default();
         perms::for_composer(&self.perms, agent, &carded)
     }
     /// The height `agent`'s card takes in an agent pane body `body` tall over a composer

@@ -2360,7 +2360,7 @@ impl Client {
             return notice("No projects yet.", Some("A project’s settings live in the wheel.toml at its folder’s root. Open a folder as a space to set them here."));
         }
         let mut list = div().flex().flex_col().gap_1().w(px(190.)).flex_none().child(div().text_xs().text_color(rgb(DIM)).child("Projects"));
-        for space in &self.spaces {
+        for space in self.spaces.iter() {
             let selected = self.settings.project.as_ref() == Some(&space.id);
             let id = space.id.clone();
             list = list.child(div().flex().flex_col().p_2().rounded_sm().cursor_pointer().bg(rgb(if selected { SELECTED } else { BOX }))

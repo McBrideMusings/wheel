@@ -116,7 +116,7 @@ impl Client {
     /// Where agent `agent`'s pane is: its space, its pane id, and the directory its relative
     /// paths start from (the agent's own, else the space's).
     pub(super) fn agent_place(&self, agent: &str) -> Option<(String, String, String)> {
-        let (space, leaf) = self.spaces.iter().find_map(|s| s.all().find(|l| l.agent.as_deref() == Some(agent)).map(|l| (s, l)))?;
+        let (space, leaf) = self.spaces.showing(agent).next().and_then(|l| Some((self.spaces.holding(&l.id)?, l)))?;
         let dir = self.transcripts.get(agent).and_then(|t| t.footer.as_ref()).map(|f| f.directory.clone()).filter(|d| !d.is_empty()).unwrap_or_else(|| space.pane_dir(&leaf.id).unwrap_or_default().to_owned());
         Some((space.id.clone(), leaf.id.clone(), dir))
     }
@@ -144,7 +144,7 @@ impl Client {
         if id.starts_with('s') {
             return self.spaces.iter().find(|s| s.id == id).map(|s| (format!("{id} · {}", s.name), Target::Space(id.to_owned())));
         }
-        let leaf = self.spaces.iter().find_map(|s| s.all().find(|l| if id.starts_with('w') { l.mirror.is_none() && l.agent.as_deref() == Some(id) } else { l.id == id }))?;
+        let leaf = if id.starts_with('w') { self.spaces.showing(id).find(|l| l.mirror.is_none()) } else { self.spaces.pane(id) }?;
         Some((format!("{id} · {}", self.pane_label(leaf)), Target::Pane(leaf.id.clone())))
     }
     /// Run `make` with what the client knows about `agent`'s chat: its settings and the files and
@@ -181,7 +181,7 @@ impl Client {
             h.finish()
         };
         let mut read = 0u64;
-        for s in &self.spaces {
+        for s in self.spaces.iter() {
             read = read.wrapping_add(one(&|h| (&s.id, &s.name).hash(h)));
             for l in s.all() {
                 read = read.wrapping_add(one(&|h| (&l.id, &l.agent, Self::pane_label_source(l)).hash(h)));
@@ -441,7 +441,7 @@ impl Client {
             Target::Pane(id) => {
                 record["opened"] = json!("focus");
                 record["pane"] = json!(id);
-                if self.spaces.iter().any(|s| s.all().any(|l| l.id == id)) {
+                if self.spaces.holding(&id).is_some() {
                     self.show_pane(&id);
                 } else {
                     record["missing"] = json!(true);
@@ -498,7 +498,7 @@ impl Client {
     /// when `system_may_open` its scheme, and is refused otherwise. `files` lets a file address
     /// open the file: only for a link Wheel or a plugin wrote, never a web page's.
     pub(super) fn open_page_link(&mut self, pane: &str, url: &str, keys: Held, files: bool, cx: &mut Context<Self>) {
-        let Some((space, kind)) = self.spaces.iter().find_map(|s| s.all().find(|l| l.id == pane).map(|l| (s.id.clone(), l.kind.clone()))) else {
+        let Some((space, kind)) = self.spaces.holding(&pane).zip(self.spaces.pane(&pane)).map(|(s, l)| (s.id.clone(), l.kind.clone())) else {
             self.log_local(format!("page link from {pane}, which no space holds: {url}"));
             return;
         };

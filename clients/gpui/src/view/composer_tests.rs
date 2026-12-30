@@ -11,8 +11,13 @@ pub(super) struct Rig {
     pub(super) sent: mpsc::Receiver<String>,
 }
 
-fn leaf(id: &str, kind: &str, agent: Option<&str>) -> Leaf {
+pub(super) fn leaf(id: &str, kind: &str, agent: Option<&str>) -> Leaf {
     Leaf { id: id.into(), kind: kind.into(), label: id.into(), term: None, url: None, scope: None, agent: agent.map(str::to_owned), harness: agent.map(|_| "claude".to_owned()), name: None, title: None, status: None, visited: vec![], mirror: None, quiet: false, pinned: false, program: None, files: None, page: None }
+}
+
+/// The one space the rig shows, holding `root`.
+pub(super) fn space(root: Tree) -> Vec<Space> {
+    vec![Space { id: "s1".into(), name: "s1".into(), dirs: Default::default(), root, status: None, popped: vec![], backgrounded: vec![], frames: Default::default(), muted: false }]
 }
 
 /// A client window over a space holding one agent pane, focused, as wheeld left it connected.
@@ -28,7 +33,7 @@ pub(super) fn rig(cx: &mut TestAppContext) -> Rig {
         ClientWindow::open(cx, gpui::WindowOptions::default(), move |_, cx| {
             cx.new(|cx| {
                 let mut client = Client::new(native, true, "test".into(), out, endpoint, None, None, cx.focus_handle());
-                client.spaces = vec![Space { id: "s1".into(), name: "s1".into(), dirs: Default::default(), root: Tree::Pane(leaf("p1", "agent", Some("a1"))), status: None, popped: vec![], backgrounded: vec![], frames: Default::default(), muted: false }];
+                client.spaces = space(Tree::Pane(leaf("p1", "agent", Some("a1")))).into();
                 client.keys.learn(&client.spaces);
                 client.space_id = Some("s1".into());
                 client.focus.current = Some("p1".into());
@@ -525,7 +530,7 @@ fn a_clicked_chip_shows_its_pane_and_a_closed_pane_says_so(cx: &mut TestAppConte
     with_servers(&mut rig);
     let r = |pane: &str| wheel_proto::pane_ref::PaneRef { server_name: "mac".into(), server_id: "mac-id".into(), pane: pane.into(), agent: None, name: "shell".into() };
     let focused = rig.window.update(&mut rig.cx, |c, _, cx| {
-        c.spaces[0].root = Tree::Split { id: "x".into(), horizontal: true, ratio: 0.5, a: Box::new(Tree::Pane(leaf("p1", "agent", Some("a1")))), b: Box::new(Tree::Pane(leaf("p2", "terminal", None))) };
+        c.spaces = space(Tree::Split { id: "x".into(), horizontal: true, ratio: 0.5, a: Box::new(Tree::Pane(leaf("p1", "agent", Some("a1")))), b: Box::new(Tree::Pane(leaf("p2", "terminal", None))) }).into();
         c.open_pane_ref(&r("p2"), cx);
         c.focus.current.clone()
     }).unwrap();
@@ -596,7 +601,7 @@ fn command_c_on_a_terminal_copies_the_terminal_selection(cx: &mut TestAppContext
     rig.window.update(&mut rig.cx, |c, _, cx| {
         let mut term = leaf("p2", "terminal", None);
         term.term = Some("t1".into());
-        c.spaces[0].root = Tree::Pane(term);
+        c.spaces = space(Tree::Pane(term)).into();
         c.focus.current = Some("p2".into());
         cx.notify();
     }).unwrap();
@@ -625,7 +630,7 @@ fn a_shortcut_slots_filter_takes_typing_and_return_picks_the_top_match(cx: &mut 
         }
     };
     rig.window.update(&mut rig.cx, |c, _, cx| {
-        c.spaces[0].root = Tree::Pane(leaf("p1", "settings", None));
+        c.spaces = space(Tree::Pane(leaf("p1", "settings", None))).into();
         cx.notify();
     }).unwrap();
     draw(&mut rig);
@@ -665,16 +670,17 @@ fn command_c_copies_a_plugin_pages_selection_only_while_its_pane_has_the_keyboar
 fn links_are_read_again_only_when_a_chip_or_a_directory_changes(cx: &mut TestAppContext) {
     let mut rig = rig(cx);
     rig.window.update(&mut rig.cx, |c, _, _| {
-        c.spaces[0].root = Tree::Pane(leaf("p1", "terminal", None));
+        let mut pane = leaf("p1", "terminal", None);
+        c.spaces = space(Tree::Pane(pane.clone())).into();
         c.ask_probes();
         let generation = c.links.generation();
-        let Tree::Pane(pane) = &mut c.spaces[0].root else { unreachable!() };
         // A terminal's label follows its directory; its chip says "Terminal" whatever it is.
         pane.label = "/tmp".into();
+        c.spaces = space(Tree::Pane(pane.clone())).into();
         c.ask_probes();
         assert_eq!(c.links.generation(), generation);
-        let Tree::Pane(pane) = &mut c.spaces[0].root else { unreachable!() };
         pane.title = Some("build".into());
+        c.spaces = space(Tree::Pane(pane)).into();
         c.ask_probes();
         assert!(c.links.generation() > generation);
     })
@@ -745,7 +751,7 @@ fn the_window_name_field_edits_like_a_text_box(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_picker_search_edits_like_a_text_box(cx: &mut TestAppContext) {
     edits_like_a_text_box(cx, |c| {
-        c.spaces[0].root = Tree::Pane(leaf("p1", "empty", None));
+        c.spaces = space(Tree::Pane(leaf("p1", "empty", None))).into();
         c.pane_pickers.insert("p1".into(), Default::default());
     });
 }
@@ -760,7 +766,7 @@ fn the_picker_search_leaves_a_bound_chord_to_its_command(cx: &mut TestAppContext
     let mut rig = rig(cx);
     rig.open(|c| {
         c.keymap = crate::keymap::Keymap::new(&[("usage", None)], "opt+cmd+arrow_left=usage");
-        c.spaces[0].root = Tree::Pane(leaf("p1", "empty", None));
+        c.spaces = space(Tree::Pane(leaf("p1", "empty", None))).into();
         c.pane_pickers.insert("p1".into(), Default::default());
     });
     rig.keys("cmd-alt-left");
@@ -782,9 +788,7 @@ fn a_replaced_agent_keeps_the_panes_composer(cx: &mut TestAppContext) {
     let mut rig = rig(cx);
     rig.typed("half typed");
     rig.window.update(&mut rig.cx, |c, _, _| {
-        let mut spaces = c.spaces.clone();
-        spaces[0].root = Tree::Pane(leaf("p1", "agent", Some("a2")));
-        c.apply(crate::layout::Layout { spaces, sessions: vec![] }, false);
+        c.apply(crate::layout::Layout { spaces: space(Tree::Pane(leaf("p1", "agent", Some("a2")))), sessions: vec![] }, false);
     }).unwrap();
     rig.cx.update(|window, cx| window.draw(cx).clear());
     rig.typed("!");
@@ -794,15 +798,15 @@ fn a_replaced_agent_keeps_the_panes_composer(cx: &mut TestAppContext) {
 
 #[test]
 fn only_a_view_switch_or_another_conversation_sends_uploads_again() {
-    let space = |kind: &str, agent: &str, conversation: &str| {
+    let holding = |kind: &str, agent: &str, conversation: &str| {
         let mut pane = leaf("p1", kind, Some(agent));
         pane.visited = vec![conversation.into()];
-        vec![Space { id: "s1".into(), name: "s1".into(), dirs: Default::default(), root: Tree::Pane(pane), status: None, popped: vec![], backgrounded: vec![], frames: Default::default(), muted: false }]
+        space(Tree::Pane(pane))
     };
     let mut keys = super::composer::ComposerKeys::default();
-    assert!(keys.learn(&space("agent", "a1", "c1")).is_empty());
-    assert!(keys.learn(&space("agent", "a2", "c1")).is_empty(), "an account switch keeps the uploads");
-    assert_eq!(keys.learn(&space("agent", "a3", "c2")), [keys.of("a1")]);
-    keys.learn(&space("terminal", "a3", "c2"));
-    assert_eq!(keys.learn(&space("agent", "a4", "c2")), [keys.of("a1")]);
+    assert!(keys.learn(&holding("agent", "a1", "c1")).is_empty());
+    assert!(keys.learn(&holding("agent", "a2", "c1")).is_empty(), "an account switch keeps the uploads");
+    assert_eq!(keys.learn(&holding("agent", "a3", "c2")), [keys.of("a1")]);
+    keys.learn(&holding("terminal", "a3", "c2"));
+    assert_eq!(keys.learn(&holding("agent", "a4", "c2")), [keys.of("a1")]);
 }

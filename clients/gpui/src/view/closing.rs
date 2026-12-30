@@ -37,7 +37,7 @@ impl Client {
     /// else after the person's yes.
     pub(super) fn ask_ending(&mut self, panes: Vec<String>, title: &str, button: &str, run: Pending) {
         let unsaved = self.files_unsaved(&panes);
-        let at_risk: Vec<String> = panes.into_iter().filter(|p| self.leaf(p).is_none_or(|l| matches!(l.kind.as_str(), "terminal" | "agent"))).collect();
+        let at_risk: Vec<String> = panes.into_iter().filter(|p| self.spaces.shown_pane(p).is_none_or(|l| matches!(l.kind.as_str(), "terminal" | "agent"))).collect();
         let asking = Asking { req: 0, panes: at_risk, title: title.to_owned(), button: button.to_owned(), run, unsaved };
         if asking.panes.is_empty() {
             self.asking = None;
@@ -106,7 +106,7 @@ impl Client {
             Pending::ReloadPane(pane) => pane,
             _ => panes.first()?,
         };
-        let space = self.space_holding(first)?.id.clone();
+        let space = self.spaces.holding(first)?.id.clone();
         let tab = self.header_chips().into_iter().find(|c| c.hit == header::Hit::Tab(space.clone())).map(|c| {
             // A tab's close points at its ×, as Rex's does.
             let x = if matches!(run, Pending::CloseSpace(_)) { header::tab_close(c.rect) } else { c.rect };
@@ -120,7 +120,7 @@ impl Client {
     /// A row of the popover: show the pane it names, and drop the question.
     pub fn show_running(&mut self, pane: &str) {
         self.answer_confirmation(false);
-        if let Some(space) = self.space_holding(pane).map(|s| s.id.clone()) {
+        if let Some(space) = self.spaces.holding(pane).map(|s| s.id.clone()) {
             self.select_space(&space);
             self.jump_to(pane);
         }

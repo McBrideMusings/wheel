@@ -93,7 +93,7 @@ impl Client {
         self.endpoint.server()
     }
     pub fn layout_lists(&self) -> (Vec<Session>, Vec<Space>) {
-        (self.sessions.clone(), self.spaces.clone())
+        (self.sessions.clone(), self.spaces.to_vec())
     }
     /// The window's title: its name, else the space shown, else "Wheel".
     pub fn window_title(&self) -> String {

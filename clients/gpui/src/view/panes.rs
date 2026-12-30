@@ -112,7 +112,7 @@ impl Client {
     /// Whether `target` is a pane of `pane`'s space in another of its trees (the grid, a card, the
     /// tray), where the two can dock but never swap.
     fn in_another_tree(&self, pane: &str, target: &str) -> bool {
-        let Some(home) = self.space_holding(pane).filter(|s| s.site_of(target).is_some()) else { return false };
+        let Some(home) = self.spaces.holding(pane).filter(|s| s.site_of(target).is_some()) else { return false };
         std::iter::once(&home.root).chain(&home.popped).chain(&home.backgrounded).find(|t| t.holds(pane)).is_some_and(|t| !t.holds(target))
     }
     /// Name where the dragged pane docks in its space, as the pointer or the debug route says.
@@ -159,22 +159,16 @@ impl Client {
 
     // MARK: Sites
 
-    pub(super) fn space_holding(&self, pane: &str) -> Option<&Space> {
-        self.spaces.iter().find(|s| s.site_of(pane).is_some())
-    }
-    pub(super) fn site_of(&self, pane: &str) -> Option<PaneSite> {
-        self.spaces.iter().find_map(|s| s.site_of(pane))
-    }
     /// Pop Out and Background: put `pane` at `site`, or back in the grid when it is there already
     /// (AppModel.toggleSite).
     pub fn toggle_site(&mut self, pane: &str, site: PaneSite) {
-        let Some(now) = self.site_of(pane) else { return };
+        let Some(now) = self.spaces.site_of(pane) else { return };
         self.set_site(pane, if now == site { PaneSite::Grid } else { site });
     }
     /// Put `pane` at `site` outright (AppModel.setSite), returning the request sent; nothing when
     /// it is there already.
     pub fn set_site(&mut self, pane: &str, site: PaneSite) -> Option<u64> {
-        let now = self.site_of(pane).filter(|now| *now != site)?;
+        let now = self.spaces.site_of(pane).filter(|now| *now != site)?;
         self.log(format!("pane {pane}: {} -> {}", now.name(), site.name()));
         let pane = pane.to_owned();
         Some(self.send_layout_req(|req| ClientMsg::PaneSetSite { req: Some(req), pane, site }))
@@ -208,7 +202,7 @@ impl Client {
     }
     /// Show `pane`'s conversation the other way (AppModel.switchView); a refusal shows above the grid.
     pub fn switch_view(&mut self, pane: &str) {
-        let Some(view) = self.space_holding(pane).and_then(|s| s.shown().find(|l| l.id == pane)).and_then(|l| self.other_view(l)) else { return };
+        let Some(view) = self.spaces.shown_pane(pane).and_then(|l| self.other_view(l)) else { return };
         self.log(format!("pane {pane}: show as {view:?}"));
         let pane = pane.to_owned();
         self.send_layout(|req| ClientMsg::PaneView { req: Some(req), pane, to: Some(view) });
@@ -221,7 +215,7 @@ impl Client {
     /// asks at the header's own level (`header_level`), so a control the bar is not drawing is in
     /// the menu. At `BROWSER_MORE` it is the browser row's ⋯ popover instead.
     pub fn header_menu(&self, pane: &str, level: u8) -> Vec<MenuItem> {
-        let Some(space) = self.space_holding(pane) else { return vec![] };
+        let Some(space) = self.spaces.holding(pane) else { return vec![] };
         let Some(leaf) = std::iter::once(&space.root).chain(&space.popped).chain(&space.backgrounded).flat_map(leaves_of).find(|l| l.id == pane).cloned() else { return vec![] };
         let kind = pane_header::leaf_kind(&leaf);
         let store = self.header_layout.borrow();
@@ -308,7 +302,7 @@ impl Client {
             "duplicate" => self.duplicate_pane(&pane),
             "reload" => self.ask_reload_pane(&pane),
             "pin" => {
-                let on = !self.leaf(&pane).is_some_and(|l| l.pinned);
+                let on = !self.spaces.shown_pane(&pane).is_some_and(|l| l.pinned);
                 self.log(format!("pane {pane}: pin {}", if on { "on" } else { "off" }));
                 self.send_layout(|req| ClientMsg::PanePin { req: Some(req), pane, on });
             }
@@ -349,7 +343,7 @@ impl Client {
             "close" => self.ask_close_pane(&pane),
             "rename" => self.begin_pane_rename(&pane),
             "push" => {
-                let on = self.leaf(&pane).is_some_and(|l| l.quiet);
+                let on = self.spaces.shown_pane(&pane).is_some_and(|l| l.quiet);
                 self.log(format!("pane {pane}: push {}", if on { "on" } else { "off" }));
                 self.send_layout(|req| ClientMsg::PanePush { req: Some(req), pane, on });
             }
@@ -367,7 +361,7 @@ impl Client {
     /// Split `pane` right and show the same thing in the new pane: the same agent harness, a
     /// shell, or the same page. Any other kind leaves the new pane empty.
     pub fn duplicate_pane(&mut self, pane: &str) {
-        let Some(leaf) = self.leaf(pane) else { return };
+        let Some(leaf) = self.spaces.shown_pane(pane) else { return };
         let page = self.browsers.get(pane).map(|b| b.url.clone()).filter(|u| !u.is_empty()).or(leaf.url.clone());
         let copy = match (leaf.kind.as_str(), leaf.harness.clone()) {
             ("agent", Some(harness)) => Duplicate::Agent(harness),
@@ -544,7 +538,7 @@ impl Client {
     /// The control a header always draws: a popped pane keeps Pop, the way back into the grid, whatever the person set it to.
     fn pinned_control(&self, pane: &str) -> Option<Control> {
         // A fed pane keeps its stop button in the bar at every width.
-        (self.site_of(pane) == Some(PaneSite::Popped)).then_some(Control::Pop).or_else(|| self.fed(pane).then_some(Control::Record))
+        (self.spaces.site_of(pane) == Some(PaneSite::Popped)).then_some(Control::Pop).or_else(|| self.fed(pane).then_some(Control::Record))
     }
     /// The level of a header `width` points wide over `leaf`.
     pub(super) fn header_level_for(&self, leaf: &Leaf, width: f32) -> u8 {
@@ -553,10 +547,10 @@ impl Client {
     /// The buttons `pane`'s header draws at `level`, left to right: the controls its kind's layout
     /// puts in the bar, the pane menu, then Close.
     pub fn header_buttons_at(&self, pane: &str, level: u8) -> Vec<HeaderButton> {
-        let Some(leaf) = self.space_holding(pane).and_then(|s| s.shown().find(|l| l.id == pane)) else { return vec![] };
+        let Some(leaf) = self.spaces.shown_pane(pane) else { return vec![] };
         let kind = pane_header::leaf_kind(leaf);
         let (zoom_enabled, zoomed) = self.zoom_button(pane);
-        let popped = self.site_of(pane) == Some(PaneSite::Popped);
+        let popped = self.spaces.site_of(pane) == Some(PaneSite::Popped);
         let mut out = vec![];
         for control in self.header_layout.borrow().bar(kind, level, self.pinned_control(pane)) {
             out.push(match control {
@@ -673,7 +667,7 @@ impl Client {
         self.show_space_anywhere(space);
         self.switching_to = switching;
         self.log(format!("space {space} focused by a request{}", pane.map(|p| format!(", pane {p}")).unwrap_or_default()));
-        if let Some(pane) = pane.filter(|p| self.space_holding(p).is_some_and(|s| s.id == space)) {
+        if let Some(pane) = pane.filter(|p| self.spaces.holding(p).is_some_and(|s| s.id == space)) {
             self.jump_to(pane);
         }
         true
@@ -684,7 +678,7 @@ impl Client {
         if super::settings::now_ms().saturating_sub(at) > PENDING_FOCUS_MS {
             return;
         }
-        let holder = pane.as_deref().and_then(|p| self.space_holding(p)).map(|s| s.id.clone());
+        let holder = pane.as_deref().and_then(|p| self.spaces.holding(p)).map(|s| s.id.clone());
         match (space, holder) {
             (Some(space), _) if self.spaces.iter().any(|s| s.id == space) => {
                 self.show_requested(&space, pane.as_deref());

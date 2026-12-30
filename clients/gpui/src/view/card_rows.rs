@@ -46,12 +46,12 @@ impl Client {
     /// and forget the panes that closed. Run when a card arrives and when the layout changes.
     pub(super) fn sync_card_agents(&mut self) {
         let spaces = &self.spaces;
-        self.card_panes.retain(|pane| spaces.iter().flat_map(|s| s.all()).any(|l| &l.id == pane));
+        self.card_panes.retain(|pane| spaces.holding(pane).is_some());
         if self.link != Link::Up {
             return;
         }
         let agents: Vec<String> = self.card_panes.iter()
-            .filter_map(|pane| self.spaces.iter().flat_map(|s| s.all()).find(|l| &l.id == pane && l.kind == "agent").and_then(|l| l.agent.clone()))
+            .filter_map(|pane| self.spaces.pane(pane).filter(|l| l.kind == "agent").and_then(|l| l.agent.clone()))
             .collect();
         for agent in agents {
             if self.attached.insert(agent.clone()) {
@@ -65,7 +65,7 @@ impl Client {
     pub(super) fn card_row(&self, agent: &str, ix: usize, card: &CardRef, cx: &mut Context<Self>) -> gpui::Div {
         match card {
             CardRef::Pane { pane } => {
-                let found = self.spaces.iter().find_map(|s| s.all().find(|l| &l.id == pane).map(|l| (s, l)));
+                let found = self.spaces.holding(pane).zip(self.spaces.pane(pane));
                 let Some((space, leaf)) = found else {
                     return wheel_views::cards::closed_card(pane);
                 };

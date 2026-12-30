@@ -118,12 +118,12 @@ impl Client {
     /// The leaf drawn alone, wherever its space holds it: grid, card or tray.
     pub(super) fn solo_leaf(&self) -> Option<&Leaf> {
         let pane = &self.solo.as_ref()?.pane;
-        self.spaces.iter().flat_map(|s| s.all()).find(|l| &l.id == pane)
+        self.spaces.pane(pane)
     }
     /// A layout arrived: the space shown is the one holding the pane, placed in a window or not.
     pub(super) fn solo_follow(&mut self) {
         let Some(pane) = self.solo.as_ref().map(|s| s.pane.clone()) else { return };
-        if let Some(space) = self.spaces.iter().find(|s| s.all().any(|l| l.id == pane)) {
+        if let Some(space) = self.spaces.holding(&pane) {
             self.space_id = Some(space.id.clone());
         }
     }

@@ -75,9 +75,12 @@ pub struct SplitStep {
 impl Tree {
     /// Whether `pane` is one of this tree's panes.
     pub fn holds(&self, pane: &str) -> bool {
+        self.leaf(pane).is_some()
+    }
+    fn leaf(&self, pane: &str) -> Option<&Leaf> {
         match self {
-            Tree::Pane(leaf) => leaf.id == pane,
-            Tree::Split { a, b, .. } => a.holds(pane) || b.holds(pane),
+            Tree::Pane(leaf) => (leaf.id == pane).then_some(leaf),
+            Tree::Split { a, b, .. } => a.leaf(pane).or_else(|| b.leaf(pane)),
         }
     }
     /// The splits from the root down to `pane`. None when the pane is not in this tree.
@@ -150,7 +153,13 @@ impl Space {
     }
     /// Every pane the space holds: the grid's, the popped trees' and the tray's.
     pub fn all(&self) -> impl Iterator<Item = &Leaf> {
-        std::iter::once(&self.root).chain(&self.popped).chain(&self.backgrounded).flat_map(leaves_of)
+        self.trees().flat_map(leaves_of)
+    }
+    fn trees(&self) -> impl Iterator<Item = &Tree> {
+        self.shown_trees().chain(&self.backgrounded)
+    }
+    fn shown_trees(&self) -> impl Iterator<Item = &Tree> {
+        std::iter::once(&self.root).chain(&self.popped)
     }
     /// Every tree the space holds, to change: the grid, the popped trees and the tray's.
     pub fn trees_mut(&mut self) -> impl Iterator<Item = &mut Tree> {
@@ -158,7 +167,7 @@ impl Space {
     }
     /// Every pane this space draws: the grid's, then each popped tree's.
     pub fn shown(&self) -> impl Iterator<Item = &Leaf> {
-        std::iter::once(&self.root).chain(&self.popped).flat_map(leaves_of)
+        self.shown_trees().flat_map(leaves_of)
     }
     /// Where `pane` is in this space: `grid`, `popped` or `backgrounded`; none when it is not here.
     pub fn site_of(&self, pane: &str) -> Option<wheel_proto::PaneSite> {
@@ -171,6 +180,85 @@ impl Space {
             Some(wheel_proto::PaneSite::Backgrounded)
         } else {
             None
+        }
+    }
+}
+
+/// A server's spaces and where each pane and agent is in them. The list changes only through this
+/// type, so the places always match it.
+#[derive(Default)]
+pub struct Spaces {
+    list: Vec<Space>,
+    /// Each pane's space, by pane id.
+    panes: HashMap<String, usize>,
+    /// The panes that show each agent, mirrors included, in layout order.
+    agents: HashMap<String, Vec<String>>,
+}
+
+impl std::ops::Deref for Spaces {
+    type Target = [Space];
+    fn deref(&self) -> &[Space] {
+        &self.list
+    }
+}
+
+impl From<Vec<Space>> for Spaces {
+    fn from(list: Vec<Space>) -> Self {
+        let (mut panes, mut agents) = (HashMap::new(), HashMap::<String, Vec<String>>::new());
+        for (at, space) in list.iter().enumerate() {
+            for leaf in space.all() {
+                panes.entry(leaf.id.clone()).or_insert(at);
+                if let Some(agent) = &leaf.agent {
+                    agents.entry(agent.clone()).or_default().push(leaf.id.clone());
+                }
+            }
+        }
+        Self { list, panes, agents }
+    }
+}
+
+impl Spaces {
+    /// The space holding `pane`: in its grid, popped out or in its tray.
+    pub fn holding(&self, pane: &str) -> Option<&Space> {
+        self.panes.get(pane).map(|at| &self.list[*at])
+    }
+    pub fn pane(&self, pane: &str) -> Option<&Leaf> {
+        self.holding(pane)?.trees().find_map(|t| t.leaf(pane))
+    }
+    /// `pane`, unless it is in a tray, which nothing draws.
+    pub fn shown_pane(&self, pane: &str) -> Option<&Leaf> {
+        self.holding(pane)?.shown_trees().find_map(|t| t.leaf(pane))
+    }
+    pub fn site_of(&self, pane: &str) -> Option<wheel_proto::PaneSite> {
+        self.holding(pane)?.site_of(pane)
+    }
+    /// The panes that show `agent`, in layout order.
+    pub fn showing<'a>(&'a self, agent: &str) -> impl Iterator<Item = &'a Leaf> {
+        self.agents.get(agent).into_iter().flatten().filter_map(|pane| self.pane(pane))
+    }
+    /// The first pane drawn that shows `agent`: none when every one is in a tray.
+    pub fn shown_agent(&self, agent: &str) -> Option<&Leaf> {
+        self.showing(agent).find(|l| self.shown_pane(&l.id).is_some())
+    }
+    pub fn holds_agent(&self, agent: &str) -> bool {
+        self.agents.contains_key(agent)
+    }
+    pub fn all(&self) -> impl Iterator<Item = &Leaf> {
+        self.list.iter().flat_map(Space::all)
+    }
+    pub fn shown(&self) -> impl Iterator<Item = &Leaf> {
+        self.list.iter().flat_map(Space::shown)
+    }
+    pub fn apply_status(&mut self, space: &str, pane: Option<&str>, status: Option<PaneStatus>, space_status: Option<PaneStatus>) {
+        apply_status(&mut self.list, space, pane, status, space_status);
+    }
+    pub fn clear_statuses(&mut self) {
+        clear_statuses(&mut self.list);
+    }
+    /// The card holding `panes` sits at `frame` in `space`.
+    pub fn set_frame(&mut self, space: &str, panes: &[&Leaf], frame: Rect) {
+        if let Some(s) = self.list.iter_mut().find(|s| s.id == space) {
+            s.frames.extend(panes.iter().map(|l| (l.id.clone(), frame)));
         }
     }
 }
@@ -500,6 +588,22 @@ mod tests {
         assert_eq!(leaf("").served_page(), None);
         let page = leaf(r#","page":"web/index.html""#).served_page().unwrap();
         assert_eq!((page.name.as_str(), page.path.as_str()), ("plugin/demo", "web/index.html"));
+    }
+
+    #[test]
+    fn spaces_find_a_pane_and_an_agent_wherever_they_are() {
+        let agent = |id: &str, agent: &str| node(json!({"node":"pane","id":id,"kind":"agent","agent":agent,"harness":"claude"}));
+        let space = |id: &str, root, popped, backgrounded| Space { id: id.into(), name: id.into(), dirs: Default::default(), root, status: None, popped, backgrounded, frames: Default::default(), muted: false };
+        let mut spaces = Spaces::from(vec![space("s1", tree(), vec![agent("p4", "w1")], vec![agent("p5", "w2")]), space("s2", agent("p6", "w1"), vec![], vec![])]);
+        let holder = |pane: &str| spaces.holding(pane).map(|s| s.id.as_str());
+        assert_eq!([holder("p3"), holder("p5"), holder("p6"), holder("p9")], [Some("s1"), Some("s1"), Some("s2"), None]);
+        assert_eq!(spaces.site_of("p4"), Some(wheel_proto::PaneSite::Popped));
+        assert_eq!(spaces.pane("p2").map(|l| l.kind.as_str()), Some("terminal"));
+        assert!(spaces.pane("p5").is_some() && spaces.shown_pane("p5").is_none(), "a tray's pane is held and not shown");
+        assert_eq!(spaces.showing("w1").map(|l| l.id.as_str()).collect::<Vec<_>>(), ["p4", "p6"]);
+        assert!(spaces.shown_agent("w2").is_none() && spaces.holds_agent("w2") && !spaces.holds_agent("w3"));
+        spaces.apply_status("s2", Some("p6"), Some(PaneStatus::Done), None);
+        assert_eq!(spaces.pane("p6").and_then(|l| l.status.clone()), Some(PaneStatus::Done));
     }
 
     #[test]

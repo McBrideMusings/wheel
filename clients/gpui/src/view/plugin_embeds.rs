@@ -343,7 +343,7 @@ impl Client {
 
     /// What embed `n` resolves to now.
     fn embed_target(&self, n: &ViewNode) -> Result<&Leaf, String> {
-        resolve(&n.component, n.string("pane").unwrap_or(""), self.spaces.iter().flat_map(|s| s.all()), self.embeds_known())
+        resolve(&n.component, n.string("pane").unwrap_or(""), self.spaces.all(), self.embeds_known())
     }
 
     /// The previewed plugin panes among `leaves`, and the view drawn over the grid area, whose embeds draw this frame.

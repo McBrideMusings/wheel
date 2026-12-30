@@ -172,7 +172,7 @@ impl Client {
             }
             "/agent" | "/agent/draft" | "/agent/focus" => {
                 let Some(agent) = q("agent") else { return refuse(BAD, "agent=<name> is required") };
-                let Some(pane) = self.spaces.iter().flat_map(|s| s.shown()).find(|l| l.agent.as_deref() == Some(agent.as_str())).map(|l| l.id.clone()) else {
+                let Some(pane) = self.spaces.shown_agent(&agent).map(|l| l.id.clone()) else {
                     return refuse(MISSING, "no agent pane shows that agent");
                 };
                 match path {
@@ -299,7 +299,7 @@ impl Client {
             }
             "/empty/plugin" => {
                 let (Some(pane), Some(plugin), Some(plugin_pane)) = (q("pane"), q("plugin"), q("plugin_pane")) else { return refuse(BAD, "pane=, plugin= and plugin_pane= are required") };
-                if !self.leaf(&pane).is_some_and(|l| l.kind == "empty") {
+                if !self.spaces.shown_pane(&pane).is_some_and(|l| l.kind == "empty") {
                     return refuse(MISSING, "no empty pane with that id in the shown spaces");
                 }
                 let offered = self.plugin_packages.get(&self.picker_dir(&pane)).is_some_and(|list| list.iter().any(|p| p.id == plugin && p.panes.iter().any(|x| x.id == plugin_pane)));
@@ -316,7 +316,7 @@ impl Client {
                 let dy = q("dy").map(|d| d.parse::<f64>());
                 if !matches!(dy, None | Some(Ok(_))) || matches!(dy, Some(Ok(d)) if !d.is_finite()) { return refuse(BAD, "dy= must be a number") }
                 if dy.is_none() && !matches!(q("to").as_deref(), Some("top" | "bottom")) { return refuse(BAD, "pane= and dy=<points> or to=top|bottom are required") }
-                if let Some(agent) = self.leaf(&pane).and_then(|l| l.agent) {
+                if let Some(agent) = self.spaces.shown_pane(&pane).and_then(|l| l.agent.clone()) {
                     if !self.scroll_column(&agent, dy.and_then(Result::ok), q("to").as_deref()) { return refuse(MISSING, "that agent pane's transcript has not been laid out") }
                     cx.notify();
                     None
@@ -594,7 +594,7 @@ impl Client {
             // Presses the folder line of an empty pane's picker (`pane=<id>`): the New Space folder picker opens to choose the pane's folder.
             "/picker/folder" => {
                 let Some(pane) = q("pane") else { return refuse(BAD, "pane= is required") };
-                if !self.leaf(&pane).is_some_and(|l| l.kind == "empty") {
+                if !self.spaces.shown_pane(&pane).is_some_and(|l| l.kind == "empty") {
                     return refuse(MISSING, "no empty pane with that id in the shown spaces");
                 }
                 self.pick_pane_folder(&pane);
@@ -659,7 +659,7 @@ impl Client {
                     Some("popped") => wheel_proto::PaneSite::Popped,
                     _ => return refuse(BAD, "site is grid or popped"),
                 };
-                let Some(pane) = q("pane").filter(|p| self.site_of(p).is_some()) else { return refuse(MISSING, "pane= names no pane of this window") };
+                let Some(pane) = q("pane").filter(|p| self.spaces.site_of(p).is_some()) else { return refuse(MISSING, "pane= names no pane of this window") };
                 self.tray_choose(&pane, site);
                 return ok(self.tray_json());
             }
@@ -793,7 +793,7 @@ impl Client {
                 match q("action").as_deref() {
                     Some("start") => {
                         let Some(pane) = q("pane") else { return refuse(BAD, "pane= is required") };
-                        let Some(leaf) = self.spaces.iter().flat_map(|s| s.shown()).find(|l| l.id == pane).cloned() else { return refuse(MISSING, "no such pane") };
+                        let Some(leaf) = self.spaces.shown_pane(&pane).cloned() else { return refuse(MISSING, "no such pane") };
                         let label = self.pane_label(&leaf);
                         self.begin_pane_drag(&pane, &label, (0., 0.), (0., 0.), false);
                     }
@@ -806,7 +806,7 @@ impl Client {
                             // The pointer at (x,y) in this window: the target the sidebar's slots and the grid's zones give it.
                             let Some((x, y)) = point.split_once(',').and_then(|(x, y)| Some((x.parse::<f32>().ok()?, y.parse::<f32>().ok()?))) else { return refuse(BAD, "target is at:<x>,<y>") };
                             let drag = self.pane_drag.as_ref().map(|d| d.pane.clone()).unwrap_or_default();
-                            let home = self.space_holding(&drag).map(|s| s.id.clone());
+                            let home = self.spaces.holding(&drag).map(|s| s.id.clone());
                             let away = match crate::sidebar::pane_target(x, y, &[self.drop_window((0., 0.))], None, &drag, home.as_deref()) {
                                 crate::sidebar::PaneTarget::Away(away, _) => Some(away),
                                 _ => None,
@@ -834,7 +834,7 @@ impl Client {
                                     }) else {
                                         return refuse(BAD, "target is beside:<pane>:<left|right|up|down>");
                                     };
-                                    let Some(space) = self.space_holding(&pane).map(|s| s.id.clone()) else { return refuse(MISSING, "no such pane") };
+                                    let Some(space) = self.spaces.holding(&pane).map(|s| s.id.clone()) else { return refuse(MISSING, "no such pane") };
                                     PaneAway::Beside { pane, dir, space }
                                 }
                                 _ => return refuse(BAD, "target is space:<id>, new-space[:<window>], desktop, beside:<pane>:<dir> or pane:<id>:<zone>"),
@@ -1146,7 +1146,7 @@ impl Client {
 
     /// Give `agent`'s composer the keyboard, as `/agent/focus` does; false when no pane shows it.
     pub fn focus_agent(&mut self, agent: &str) -> bool {
-        let Some(pane) = self.spaces.iter().flat_map(|s| s.shown()).find(|l| l.agent.as_deref() == Some(agent)).map(|l| l.id.clone()) else { return false };
+        let Some(pane) = self.spaces.shown_agent(agent).map(|l| l.id.clone()) else { return false };
         self.focus_pane(&pane);
         true
     }
@@ -1200,7 +1200,7 @@ impl Client {
         let layers = self.layers();
         let leaves: Vec<&Placed> = layers.iter().flat_map(|l| &l.leaves).collect();
         let mut panes = serde_json::Map::new();
-        for space in &self.spaces {
+        for space in self.spaces.iter() {
             for leaf in space.shown() {
                 let placed = leaves.iter().find(|p| p.leaf.id == leaf.id);
                 let level = placed.map_or(0, |p| self.header_level_for(leaf, p.rect.w));
@@ -1350,7 +1350,7 @@ impl Client {
         })).collect::<Vec<_>>().into();
         // The plugin panes each folder's empty panes offer, as `<plugin>/<pane>` (the buttons' own list), and each plugin pane's header error.
         out["plugins"] = self.plugin_packages.iter().map(|(space, list)| (space.clone(), serde_json::json!(list.iter().flat_map(|p| p.panes.iter().map(move |pane| format!("{}/{}", p.id, pane.id))).collect::<Vec<_>>()))).collect::<serde_json::Map<_, _>>().into();
-        out["plugin_errors"] = self.spaces.iter().flat_map(|s| s.all()).filter(|l| l.kind == "plugin" && self.plugins.contains_key(&l.id)).map(|l| (l.id.clone(), json!(self.plugin_error(l)))).collect::<serde_json::Map<_, _>>().into();
+        out["plugin_errors"] = self.spaces.all().filter(|l| l.kind == "plugin" && self.plugins.contains_key(&l.id)).map(|l| (l.id.clone(), json!(self.plugin_error(l)))).collect::<serde_json::Map<_, _>>().into();
         // The popped cards, bottom first, in window coordinates.
         out["cards"] = layers.iter().filter_map(|l| l.card.as_ref()).map(|c| json!({"panes": c.panes, "frame": [c.frame.x, c.frame.y, c.frame.w, c.frame.h], "grip": [c.grip.x, c.grip.y, c.grip.w, c.grip.h], "strip": c.strip.map(|r| [r.x, r.y, r.w, r.h])})).collect();
         out["tray"] = self.tray_json();
@@ -1369,7 +1369,7 @@ impl Client {
             "edge": self.card_hot_edge().map(|e| crate::grid_drop::Zone::Edge(e).label())})));
         out["space_menu"] = json!(self.space_menu.as_ref().map(|(space, x, y)| json!({"space": space, "at": [x, y], "lines": crate::menu::lines(&self.space_menu_items(space)), "sub": self.menu_sub})));
         out["edge_bar"] = json!(self.edge_bar().map(|b| [b.x, b.y, b.w, b.h]));
-        out["composer_errors"] = json!(self.spaces.iter().flat_map(|s| s.all()).filter_map(|l| l.agent.as_ref()).filter_map(|a| Some((a, self.composer_errors.get(&self.keys.of(a))?))).collect::<HashMap<_, _>>());
+        out["composer_errors"] = json!(self.spaces.all().filter_map(|l| l.agent.as_ref()).filter_map(|a| Some((a, self.composer_errors.get(&self.keys.of(a))?))).collect::<HashMap<_, _>>());
         out["message_menu"] = self.message_menu_json();
         out["link_menu"] = self.link_menu_json();
         out["opened_files"] = self.files.opened.json();

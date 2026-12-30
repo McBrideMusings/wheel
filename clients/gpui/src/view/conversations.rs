@@ -90,12 +90,12 @@ impl Client {
     }
     /// The agent pane (not a mirror) that holds `agent`.
     pub(super) fn agent_pane_id(&self, agent: &str) -> Option<String> {
-        self.spaces.iter().flat_map(|s| s.all()).find(|l| l.kind == "agent" && l.mirror.is_none() && l.agent.as_deref() == Some(agent)).map(|l| l.id.clone())
+        self.spaces.showing(agent).find(|l| l.kind == "agent" && l.mirror.is_none()).map(|l| l.id.clone())
     }
     /// The pane other than `pane` that is in conversation `id` now, and what a row calls it.
     pub(super) fn open_elsewhere(&self, pane: &str, id: &str) -> Option<Elsewhere> {
-        let leaf = conv::open_in(self.spaces.iter().flat_map(|s| s.all()), pane, id)?;
-        let space = self.space_holding(&leaf.id).map(|s| s.name.clone()).unwrap_or_default();
+        let leaf = conv::open_in(self.spaces.all(), pane, id)?;
+        let space = self.spaces.holding(&leaf.id).map(|s| s.name.clone()).unwrap_or_default();
         // The tag names the pane by id, as its header does: an agent pane's name is usually the
         // conversation's own title, which the row already shows.
         let tip = format!("Open in {space} · {} ({}). Go to that pane", self.pane_label(leaf), leaf.id);
@@ -111,9 +111,9 @@ impl Client {
     /// Show `pane`: its space, then the pane with the keyboard, or, for a backgrounded one, the
     /// tray that lists it. False when no space holds it.
     pub fn reveal_pane(&mut self, pane: &str) -> bool {
-        let Some(space) = self.space_holding(pane).map(|s| s.id.clone()) else { return false };
+        let Some(space) = self.spaces.holding(pane).map(|s| s.id.clone()) else { return false };
         self.show_space_anywhere(&space);
-        if self.site_of(pane) == Some(wheel_proto::PaneSite::Backgrounded) {
+        if self.spaces.site_of(pane) == Some(wheel_proto::PaneSite::Backgrounded) {
             if !self.tray_is_open() {
                 self.toggle_tray();
             }
@@ -126,7 +126,7 @@ impl Client {
     /// `canFork`: `AgentPanes.canFork` and wheeld listing `agent_fork`).
     pub fn can_fork(&self, agent: &str) -> bool {
         self.server_has("agent_fork")
-            && self.spaces.iter().flat_map(|s| s.all()).find(|l| l.agent.as_deref() == Some(agent)).is_some_and(|l| conv::can_fork(l.harness.as_deref()))
+            && self.spaces.showing(agent).next().is_some_and(|l| conv::can_fork(l.harness.as_deref()))
     }
     /// Fork `agent`'s conversation through the turn of reply `ix` (`ChatFork.swift`'s `fork`):
     /// wheeld splits a new agent pane right of this one holding it through that reply.

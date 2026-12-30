@@ -32,7 +32,7 @@ impl Client {
     }
     /// Show `pane` alone in its space, or put the grid back when it already is.
     pub fn toggle_zoom(&mut self, pane: &str) {
-        let Some(space) = self.space_holding(pane) else { return };
+        let Some(space) = self.spaces.holding(pane) else { return };
         let (space_id, in_grid) = (space.id.clone(), space.root.holds(pane));
         let zoom = self.zoomed_pane(space).is_none_or(|z| z != pane);
         if zoom && !in_grid {
@@ -55,8 +55,8 @@ impl Client {
     /// The header's zoom button: (enabled, on). Disabled while the space's grid holds one pane
     /// and the pane is not zoomed (AppModel.zoomButton).
     pub fn zoom_button(&self, pane: &str) -> (bool, bool) {
-        let on = self.space_holding(pane).is_some_and(|s| self.zoomed_pane(s) == Some(pane));
-        let many = self.space_holding(pane).is_some_and(|s| s.root.holds(pane) && leaves_of(&s.root).len() > 1);
+        let on = self.spaces.holding(pane).is_some_and(|s| self.zoomed_pane(s) == Some(pane));
+        let many = self.spaces.holding(pane).is_some_and(|s| s.root.holds(pane) && leaves_of(&s.root).len() > 1);
         (on || many, on)
     }
     /// `zoom-pane`: offered while the shown space has a zoomed pane or more than one in its grid.
@@ -70,7 +70,7 @@ impl Client {
             ClientMsg::PaneSplit { pane, .. } | ClientMsg::PaneOpen { pane, .. } | ClientMsg::PaneClose { pane, .. } | ClientMsg::PaneSetSite { pane, .. } => pane,
             _ => return,
         };
-        if let Some(space) = self.space_holding(pane).map(|s| s.id.clone()) {
+        if let Some(space) = self.spaces.holding(pane).map(|s| s.id.clone()) {
             self.zoomed.remove(&space);
         }
     }
@@ -162,13 +162,16 @@ impl Client {
     /// its frame comes from the clock `clock` holds.
     pub(super) fn next_frame(&mut self, window: &mut Window, cx: &mut Context<Self>, clock: fn(&mut Client) -> &mut Option<gpui::Task<()>>) {
         if !self.hidden {
-            window.request_animation_frame();
+            let client = cx.weak_entity();
+            window.on_next_frame(move |_, cx| {
+                let _ = client.update(cx, |client, cx| client.redraw(cx));
+            });
         } else if clock(self).is_none() {
             *clock(self) = Some(cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(std::time::Duration::from_millis(16)).await;
                 let _ = this.update(cx, |client, cx| {
                     *clock(client) = None;
-                    cx.notify();
+                    client.redraw(cx);
                 });
             }));
         }

@@ -98,18 +98,20 @@ impl Bodies {
         style.size.height = Some(px(inner.1).into());
         (entity.clone(), style, !same_kind)
     }
-    /// Every body draws again on the next frame: whatever changed in the window may be in it.
-    pub fn invalidate(&mut self, cx: &mut gpui::App) {
-        self.invalidate_where(|_| true, cx);
-    }
-    /// Every agent body draws again, and each page `changed` names.
-    pub fn invalidate_where(&mut self, changed: impl Fn(&str) -> bool, cx: &mut gpui::App) {
+    /// Each chat `chat` picks draws again on the next frame, and each page `page` names, with the
+    /// chat that holds it.
+    pub fn mark(&mut self, chat: impl Fn(&Placed) -> bool, page: impl Fn(&str) -> bool, cx: &mut gpui::App) {
         for (pane, view) in &self.views {
-            let page = self.pages.contains_key(pane);
-            if page && changed(pane) {
-                self.stale.insert(pane.clone());
-            }
-            if !page || changed(pane) {
+            let marked = if self.pages.contains_key(pane) {
+                let changed = page(pane);
+                if changed {
+                    self.stale.insert(pane.clone());
+                }
+                changed
+            } else {
+                self.placed.get(pane).is_none_or(&chat) || self.inner.get(pane).is_some_and(|held| held.iter().any(|p| self.pages.contains_key(p) && page(p)))
+            };
+            if marked {
                 view.update(cx, |_, cx| cx.notify());
             }
         }

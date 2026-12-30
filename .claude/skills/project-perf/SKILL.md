@@ -136,6 +136,21 @@ rounds (default 8) each tap a space with the sidebar open (`POST /spacetap`) and
 | frames in 4 s idle with a running turn on screen | 12 | 4, one a second for the elapsed times (46 with the running line's shimmer redrawing) |
 | switch rounds that lose a sidebar row or show another space | 0 | 0 |
 
+## idle panes
+
+`perf-idle-panes.sh`: three agent panes of 20 replies side by side and 12 more spaces of one agent pane each. It types
+ten characters a second into the first chat for 8 s, sends it six messages, then leaves it alone. A change draws again
+the chats it reaches (`clients/gpui/src/view/redraw.rs`): `cx.notify()` on the `Client` says anything may have changed
+and draws every chat, `redraw_agent` draws the chats that show one agent, `redraw` draws none. The second half checks
+what must reach a chat from outside it: the agent a card names replies, is renamed and asks for permission, and a chat
+setting changes.
+
+| Measure | Limit | Now | Broken (every change notifies the `Client`) |
+| --- | --- | --- | --- |
+| draws of each chat beside the one typed into, 80 keys | 5 | 3 | 78 |
+| draws of each chat beside the one that replies, six replies | 48 | 40 of 104 frames | 104 |
+| chats a carded agent's reply, name or request, or a chat setting, fails to draw | 0 | 0 | |
+
 ## layout
 
 `grid-motion.sh`: a 2x2 grid of terminals through 2.5 s of divider drag, four zoom toggles and 2.5 s of window resize

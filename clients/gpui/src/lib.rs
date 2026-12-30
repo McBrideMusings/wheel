@@ -872,12 +872,7 @@ fn term_events(cx: &mut App, client: &gpui::Entity<view::Client>, batch: Vec<(St
         if let Some(text) = client.terms.clipboard.take() {
             cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
         }
-        // The window draws a frame for the new output; notifying the client would draw every agent body too.
-        // A pane drawn alone wakes its drawing loop only through the client's notify.
-        match client.term_feed.clone().filter(|_| !client.is_solo()) {
-            Some(feed) => feed.update(cx, |_, cx| cx.notify()),
-            None => cx.notify(),
-        }
+        client.redraw(cx);
     });
 }
 
@@ -984,12 +979,11 @@ fn deliver_to(cx: &mut App, window: view::ClientWindow, via: &gpui::Entity<view:
     }
     window.read(cx)?;
     let (layout, plugins_due) = via.update(cx, |client, cx| {
-        let layout = client.on_event(event);
+        let layout = client.take(event, cx);
         client.apply_interface_type(cx);
         if let Some(text) = client.terms.clipboard.take() {
             cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
         }
-        cx.notify();
         (layout, client.take_plugins_due())
     });
     // A shot asked for now is drawn now, not on a frame macOS may never draw.

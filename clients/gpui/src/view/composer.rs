@@ -183,7 +183,7 @@ impl Client {
         let pane = self.keyboard_target()?;
         let leaf = match self.embedded_agent_leaf(&pane) {
             Some(leaf) => leaf,
-            None => self.spaces.iter().flat_map(|s| s.shown()).find(|l| l.id == pane && l.kind == "agent")?,
+            None => self.spaces.shown_pane(&pane).filter(|l| l.kind == "agent")?,
         };
         Some((leaf.agent.clone()?, leaf.harness.clone().unwrap_or_default()))
     }
@@ -245,7 +245,7 @@ impl Client {
                             let value = this.reshape_chips(input, &old, value, window, cx);
                             this.drafts.insert(this.keys.of(&name), value);
                             this.draft_edited(&name);
-                            cx.notify();
+                            this.redraw_agent(&name, cx);
                         }
                     }
                 })
@@ -759,7 +759,7 @@ impl Client {
 
     /// What `agent`'s + menu offers: Clear chat only where its harness starts over on `/clear`.
     pub(super) fn plus_items(&self, agent: &str) -> Vec<PlusAction> {
-        let harness = self.spaces.iter().flat_map(|s| s.all()).find(|l| l.agent.as_deref() == Some(agent)).and_then(|l| l.harness.clone());
+        let harness = self.spaces.showing(agent).next().and_then(|l| l.harness.clone());
         composer::plus_items(composer::can_clear(harness.as_deref()))
     }
 

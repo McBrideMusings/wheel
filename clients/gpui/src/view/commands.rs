@@ -476,9 +476,6 @@ impl Client {
         self.sync_overlay();
         self.files_save_then(pending.save, pending.run, cx);
     }
-    pub fn leaf(&self, pane: &str) -> Option<Leaf> {
-        self.spaces.iter().flat_map(|s| s.shown()).find(|l| l.id == pane).cloned()
-    }
     /// The question replacing what a shell or an agent pane runs asks; any other pane asks
     /// `REPLACE_QUESTION`, only when it holds unsaved edits.
     fn ending_question(kind: &str) -> Option<&'static str> {
@@ -495,7 +492,7 @@ impl Client {
     }
     /// ⌘R: reload `pane`. A mirror reloads its source; a terminal with a command running asks first.
     pub fn ask_reload_pane(&mut self, pane: &str) {
-        let Some(leaf) = self.leaf(pane) else { return };
+        let Some(leaf) = self.spaces.shown_pane(pane).cloned() else { return };
         if !self.can_reload(&leaf) {
             return self.log(format!("pane {pane}: reload not available"));
         }
@@ -511,7 +508,7 @@ impl Client {
     /// client's. Any other kind sends `pane_reload` for the source; a mirror's own page is drawn under its own
     /// id, which that message does not name, so it is reloaded here.
     fn reload_now(&mut self, pane: &str) {
-        let Some(leaf) = self.leaf(pane) else { return };
+        let Some(leaf) = self.spaces.shown_pane(pane) else { return };
         let target = reload_target(&leaf).to_owned();
         if leaf.kind == "browser" {
             // A mirror's source is pressed without `browser_press`, which would move the keyboard to it.
@@ -531,7 +528,7 @@ impl Client {
     }
     /// ⌘W: close `pane`, asking first when it is running something.
     pub fn ask_close_pane(&mut self, pane: &str) {
-        if self.leaf(pane).is_none() {
+        if self.spaces.shown_pane(pane).is_none() {
             return;
         }
         self.ask_ending(vec![pane.to_owned()], "Did you mean to close this pane?", "Close Pane", Pending::ClosePane(pane.to_owned()));
@@ -544,7 +541,7 @@ impl Client {
     }
     /// Show a terminal or a browser in `pane`, asking first when that ends what it runs.
     pub fn ask_set_kind(&mut self, pane: &str, new: NewPaneKind) {
-        let Some(leaf) = self.leaf(pane) else { return };
+        let Some(leaf) = self.spaces.shown_pane(pane) else { return };
         let title = Self::ending_question(&leaf.kind).unwrap_or(REPLACE_QUESTION);
         let button = match new {
             NewPaneKind::Terminal => "Show Terminal",
@@ -559,7 +556,7 @@ impl Client {
     }
     /// Start agent `agent` in `pane`, asking first when that ends what it runs.
     pub fn ask_start_agent(&mut self, pane: &str, agent: &str) {
-        let Some(leaf) = self.leaf(pane) else { return };
+        let Some(leaf) = self.spaces.shown_pane(pane) else { return };
         let run = Pending::StartAgent(pane.to_owned(), agent.to_owned());
         let title = Self::ending_question(&leaf.kind).unwrap_or(REPLACE_QUESTION);
         let name = capitalized(agent);
@@ -598,7 +595,7 @@ impl Client {
             Pending::CloseSession(session) => self.send_layout(|req| ClientMsg::SessionClose { req: Some(req), session }),
             Pending::ClearChat(agent) => self.clear_chat(&agent),
             Pending::MovePane(pane, dir, force) => {
-                let empty = self.leaf(&pane).is_some_and(|l| l.kind == "empty");
+                let empty = self.spaces.shown_pane(&pane).is_some_and(|l| l.kind == "empty");
                 // An empty pane keeps the older op, so it works on a wheeld without `pane_change_dir`.
                 self.send_layout(|req| if empty { ClientMsg::PaneSetDir { req: Some(req), pane, dir } } else { ClientMsg::PaneChangeDir { req: Some(req), pane, dir, force } });
             }
@@ -627,7 +624,7 @@ impl Client {
     }
     /// A pane menu's Move to Space…: the palette in move mode for `pane`, in place of any open one.
     pub fn open_move_palette(&mut self, pane: &str) {
-        let Some(leaf) = self.leaf(pane) else { return };
+        let Some(leaf) = self.spaces.shown_pane(pane) else { return };
         let palette = CommandPalette::moving(pane, &palette_name(&leaf, self.browsers.get(&leaf.id)));
         self.close_command_palette();
         self.folder_target = None;
@@ -754,7 +751,7 @@ impl Client {
             .collect();
         let (artifacts, recents) = (self.palette_artifacts.clone(), self.recent_dirs.clone());
         // Move mode lists every space of every session in their order, but the one holding the pane.
-        let home = self.command_palette.as_ref().and_then(|p| p.moving_pane()).and_then(|(pane, _)| self.space_holding(pane)).map(|s| s.id.clone());
+        let home = self.command_palette.as_ref().and_then(|p| p.moving_pane()).and_then(|(pane, _)| self.spaces.holding(pane)).map(|s| s.id.clone());
         let moves: Vec<MoveSpace> = self.sessions.iter().flat_map(|session| session.spaces.iter().filter_map(|id| self.spaces.iter().find(|s| &s.id == id)).map(|s| MoveSpace { id: s.id.clone(), name: s.name.clone(), session: session.name.clone() }))
             .filter(|s| home.as_deref() != Some(s.id.as_str())).collect();
         if let Some(p) = &mut self.command_palette {
@@ -910,7 +907,7 @@ impl Client {
     pub fn create_space(&mut self, dir: &str) {
         if let Some(pane) = self.folder_target.take() {
             // Asks only when the pane runs something (`ask_ending`).
-            let title = self.leaf(&pane).and_then(|l| Self::ending_question(&l.kind)).unwrap_or(REPLACE_QUESTION);
+            let title = self.spaces.shown_pane(&pane).and_then(|l| Self::ending_question(&l.kind)).unwrap_or(REPLACE_QUESTION);
             let run = Pending::MovePane(pane.clone(), dir.to_owned(), false);
             self.ask_ending(vec![pane], title, "Move Pane", run);
             return;
@@ -927,7 +924,7 @@ impl Client {
     }
     /// Open the folder picker to choose pane `pane`'s folder.
     pub fn pick_pane_folder(&mut self, pane: &str) {
-        if !self.leaf(pane).is_some_and(|l| self.can_change_folder(&l.kind)) {
+        if !self.spaces.shown_pane(pane).is_some_and(|l| self.can_change_folder(&l.kind)) {
             return;
         }
         self.open_new_space_palette();
