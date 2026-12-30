@@ -3426,7 +3426,9 @@ impl Client {
     /// state changed since the last notify.
     pub fn invalidate_changed_bodies(&mut self, cx: &mut App) {
         let changed = self.plugins.take_changed();
-        self.bodies.invalidate_where(changed, cx);
+        // A notify may be an embedded terminal's selection, scroll or cursor.
+        let embedding = self.term_embed_hosts(None);
+        self.bodies.invalidate_where(|pane| changed(pane) || embedding.contains(pane), cx);
     }
     fn pane_element(&mut self, p: &Placed, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
         let r = p.rect;

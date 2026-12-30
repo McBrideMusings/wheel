@@ -876,9 +876,11 @@ pub fn switch_server(cx: &mut App, window: view::ClientWindow, endpoint: daemon:
 /// Hand `client` what its terms' streams reported; the window redraws once for the batch.
 fn term_events(cx: &mut App, client: &gpui::Entity<view::Client>, batch: Vec<(String, u64, wheel_gpui_core::term_stream::StreamEvent)>) {
     client.update(cx, |client, cx| {
+        let terms: std::collections::HashSet<String> = batch.iter().map(|(term, ..)| term.clone()).collect();
         for (term, stream, event) in batch {
             client.term_event(&term, stream, event);
         }
+        client.redraw_term_embeds(&terms);
         if let Some(text) = client.terms.clipboard.take() {
             cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
         }

@@ -98,6 +98,10 @@ impl Bodies {
         style.size.height = Some(px(inner.1).into());
         (entity.clone(), style, !same_kind)
     }
+    /// Page `pane` draws again on the next frame: something drawn inside it changed.
+    pub fn redraw_page(&mut self, pane: &str) {
+        self.stale.insert(pane.to_owned());
+    }
     /// Every body draws again on the next frame: whatever changed in the window may be in it.
     pub fn invalidate(&mut self, cx: &mut gpui::App) {
         self.invalidate_where(|_| true, cx);

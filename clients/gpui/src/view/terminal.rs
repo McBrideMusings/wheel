@@ -138,6 +138,22 @@ impl Client {
         }
     }
 
+    /// Draw again, on the next frame, the pages that show one of `terms` in an embed.
+    pub(crate) fn redraw_term_embeds(&mut self, terms: &HashSet<String>) {
+        for host in self.term_embed_hosts(Some(terms)) {
+            self.bodies.redraw_page(&host);
+        }
+    }
+
+    /// The plugin panes whose Terminal embeds show one of `terms`, or any term with none named. A
+    /// page is drawn from its cache until told otherwise, so output in an embed has to say which.
+    pub(super) fn term_embed_hosts(&self, terms: Option<&HashSet<String>>) -> HashSet<String> {
+        self.terms.panes.iter()
+            .filter(|(_, pane)| terms.is_none_or(|t| t.contains(&pane.term)))
+            .filter_map(|(key, _)| key.split_once('#').map(|(host, _)| host.to_owned()))
+            .collect()
+    }
+
     /// A new connection may come with a new credential: each term the panes draw streams again,
     /// resuming where it stopped.
     pub(super) fn reattach_terms(&mut self) {

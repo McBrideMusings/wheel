@@ -7434,6 +7434,11 @@ async fn embeds_in_gpui(connection: &mut Connection, layouts: &mut usize, window
         press(window, &keys, cx)?;
         let typed_in = until!("`echo embed-ok` typed through GPUI should reach the term", |e: &Value| embed(e, "Terminal")["viewport"].as_str().is_some_and(|v| v.matches("embed-ok").count() >= 2));
         let t = embed(&typed_in, "Terminal");
+        // Output nothing in the window asked for: only its arrival can redraw the page holding the embed.
+        let term = t["term"].as_str().unwrap_or_default();
+        let (ok, _, err) = run_pumped(&["term", "send", term, "clear;echo embed-outside", "--enter"], connection, layouts, window, cx).await?;
+        ensure!(ok, "wheel term send {term} failed: {err}");
+        until!("output nothing in the window asked for should redraw the embed", |e: &Value| embed(e, "Terminal")["viewport"].as_str().is_some_and(|v| v.lines().any(|l| l == "embed-outside")));
         // The grid sent is the one the embed's size gives once it holds the keyboard.
         let sent = until!("the grid sent should be the embed's grid", |e: &Value| { let t = embed(e, "Terminal"); !t["sent"].is_null() && t["sent"] == t["grid"] });
         let grid = embed(&sent, "Terminal")["grid"].clone();
