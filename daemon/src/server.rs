@@ -2634,6 +2634,9 @@ async fn handle(
                         .agent_wait(&agent, std::time::Duration::from_secs_f64(timeout_secs))
                         .await
                 };
+                // The turn's end reaches the status pass through an event; run it before the reply,
+                // so whoever reads the layout next sees the turn finished.
+                state.refresh_statuses();
                 let reply = match result {
                     Ok(w) => req.map(|req| ServerMsg::AgentWaited {
                         req,
