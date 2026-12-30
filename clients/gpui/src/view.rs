@@ -516,6 +516,8 @@ pub struct Client {
     sidebar_view: Option<sidebar_view::Sidebar>,
     /// The view a terminal's output notifies instead of the client, made on the first frame.
     pub(crate) term_feed: Option<gpui::Entity<term_feed::TermFeed>>,
+    /// The last layout differed from the one before only in terminals' programs.
+    programs_only: bool,
     /// In a hidden window, the timer that draws the grid motion's next frame.
     motion_clock: Option<gpui::Task<()>>,
     /// The agents list's rows in motion (`agent_motion`), and whether the last frame left any moving.
@@ -823,7 +825,7 @@ impl Client {
             popped_frames, card_drag: None, toast_frames: Rc::default(), popovers: Rc::default(), card_frames: vec![], toast_motion: crate::toast_motion::Stack::new(crate::motion::duration().as_millis() as u64), toast_widths: Rc::default(), toast_clock: None, tray_store: crate::tray::Store::shared((!hidden).then(crate::tray::Store::default_file)), header_layout: crate::pane_header::Store::shared((!hidden).then(crate::pane_header::Store::default_file)), tray_open: None, tray_drag: None, tray_move: None,
             native_panes: vec![], awaiting_layout: true, opened: HashMap::new(), web_warmed: false, placed: HashMap::new(), pages: HashMap::new(), transcripts: HashMap::new(), columns: HashMap::new(), row_texts: RefCell::default(), frames: 0, follows_focus: false, attached: HashSet::new(), focus: Focus::default(), key_down: None, drafts: HashMap::new(), keys: Default::default(), pickers: HashMap::new(), pane_chips: Default::default(), link_chips: Default::default(), link_icons: HashMap::new(), attachments: HashMap::new(), file_drag: None, editing: HashMap::new(), sending_now: HashSet::new(), agent_reqs: HashMap::new(), composer_errors: HashMap::new(), spoken_reqs: HashMap::new(), unsent: HashMap::new(), inputs: HashMap::new(), fields: HashMap::new(), stale_inputs: HashSet::new(), handle, link: Link::Connecting,
             drawn: Rc::default(), pictures: Rc::default(), selection: None, text_pane: None, pending_down: None, pending_move: None, pending_up: false, links: links::LinkState::default(), chat_types: HashMap::default(), interface_type: None, chat_layouts: HashMap::default(), chat_open: HashMap::default(), highlights: RefCell::default(), wraps: Default::default(), images: images::ImageState::default(), files: files::FilesState::default(), diagrams: diagrams::Diagrams::default(), charts: charts::Charts::default(), parsed: RefCell::default(),
-            status_dots: status::all_ranks(), settings_asked: HashSet::new(), strip_artifacts: HashMap::new(), footer_artifacts: HashMap::new(), footer_items: HashMap::new(), composer_looks: HashMap::new(), composer_placeholders: HashMap::new(), talk_hold: Default::default(), agents: vec![], raw_context: HashSet::new(), menu: None, menu_at: 0, zone_cache: RefCell::default(), controls: Rc::default(), card_slots: Rc::default(), bodies: body::Bodies::default(), sidebar_view: None, term_feed: None, motion_clock: None, agents_motion: RefCell::default(), agents_moving: Default::default(), agents_ambient: Default::default(), agents_clock: None, note_fades: RefCell::default(), metrics: Rc::default(), card_last: Rc::default(), card_views: HashMap::new(), card_panes: HashSet::new(), card_holders: HashMap::new(), card_open: HashSet::new(), footer_overlay: false, presses: vec![], pane_pickers: HashMap::new(), artifacts: HashMap::new(), artifact_reqs: HashMap::new(), artifact_errors: HashMap::new(), next_req: 100_000,
+            status_dots: status::all_ranks(), settings_asked: HashSet::new(), strip_artifacts: HashMap::new(), footer_artifacts: HashMap::new(), footer_items: HashMap::new(), composer_looks: HashMap::new(), composer_placeholders: HashMap::new(), talk_hold: Default::default(), agents: vec![], raw_context: HashSet::new(), menu: None, menu_at: 0, zone_cache: RefCell::default(), controls: Rc::default(), card_slots: Rc::default(), bodies: body::Bodies::default(), sidebar_view: None, term_feed: None, programs_only: false, motion_clock: None, agents_motion: RefCell::default(), agents_moving: Default::default(), agents_ambient: Default::default(), agents_clock: None, note_fades: RefCell::default(), metrics: Rc::default(), card_last: Rc::default(), card_views: HashMap::new(), card_panes: HashSet::new(), card_holders: HashMap::new(), card_open: HashSet::new(), footer_overlay: false, presses: vec![], pane_pickers: HashMap::new(), artifacts: HashMap::new(), artifact_reqs: HashMap::new(), artifact_errors: HashMap::new(), next_req: 100_000,
             browsers: HashMap::new(), plugins: Default::default(), embed_slots: HashMap::new(), plugin_copied: vec![], plugin_revealed: vec![], servers_served: None, plugin_menu: Default::default(), settings_menu: Default::default(), plugin_panels: Default::default(), plugin_inspects: vec![], footer_drawn: HashMap::new(), strip_drawn: None, plugin_packages: HashMap::new(), plugin_reqs: HashMap::new(), plugins_asked: HashMap::new(), plugins_due: None, plugins_timer: false, address_edit: None, open_reqs: HashMap::new(), item_actions: HashMap::new(),
             keymap: Keymap::default(), keybind: String::new(), command_palette: None, palette_scroll: gpui::ScrollHandle::new(), recent_dirs: vec![], palette_artifacts: vec![], folder_target: None, picker_card: None, palette_reqs: commands::PaletteReqs::default(),
             shortcuts_open: false, confirmation: None, asking: None, routed: vec![], actions_log: vec![], close_window_requested: false,
@@ -850,7 +852,20 @@ impl Client {
     }
 
     /// Take one thing the connection reported. Returns true when it was a layout.
+    /// Draw what `on_event` changed. Terminals' programs alone redraw the window and the sidebar's
+    /// tiles, not the pane bodies a notify of the client would draw again.
+    pub fn redraw_after_event(&mut self, cx: &mut Context<Self>) {
+        match self.term_feed.clone().filter(|_| std::mem::take(&mut self.programs_only)) {
+            Some(feed) => {
+                feed.update(cx, |_, cx| cx.notify());
+                self.redraw_sidebar(cx);
+            }
+            None => cx.notify(),
+        }
+    }
+
     pub fn on_event(&mut self, event: Event) -> bool {
+        self.programs_only = false;
         let layout = self.take_event(event);
         self.sync_voice_working();
         layout
@@ -1253,6 +1268,7 @@ impl Client {
         if keep_statuses {
             layout.keep_statuses(&self.spaces);
         }
+        self.programs_only = self.solo.is_none() && !self.awaiting_layout && self.overrides.is_empty() && self.sessions == layout.sessions && crate::layout::only_programs_differ(&self.spaces, &layout.spaces);
         let old_root = self.space().map(|s| s.root.clone());
         // Read the outgoing layout too: it names the agents whose composers are about to move.
         self.keys.learn(&self.spaces);

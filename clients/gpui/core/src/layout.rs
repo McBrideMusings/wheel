@@ -98,7 +98,7 @@ impl Tree {
 }
 
 /// One space as the daemon lists it.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Space {
     pub id: String,
     pub name: String,
@@ -370,6 +370,21 @@ impl Layout {
     }
 }
 
+/// Whether `new` is `old` but for the programs in front of terminals, which wheeld samples every
+/// two seconds and which no pane body draws.
+pub fn only_programs_differ(old: &[Space], new: &[Space]) -> bool {
+    let without = |spaces: &[Space]| {
+        let mut spaces = spaces.to_vec();
+        for space in &mut spaces {
+            for tree in space.trees_mut() {
+                set_leaf_status(tree, &|leaf| leaf.program = None);
+            }
+        }
+        spaces
+    };
+    old != new && without(old) == without(new)
+}
+
 /// Apply a `status_changed` to `spaces`: `pane` is none when only the space's status changed.
 pub fn apply_status(spaces: &mut [Space], space: &str, pane: Option<&str>, status: Option<PaneStatus>, space_status: Option<PaneStatus>) {
     let Some(s) = spaces.iter_mut().find(|s| s.id == space) else { return };
@@ -489,6 +504,18 @@ pub fn drag_ratio(horizontal: bool, parent: Rect, x: f32, y: f32) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_program_in_a_terminal_is_the_only_difference_a_body_need_not_draw() {
+        let space = |program: Option<&str>, name: Option<&str>| {
+            let mut leaf = Leaf { id: "p1".into(), kind: "terminal".into(), label: String::new(), term: Some("t1".into()), url: None, scope: None, agent: None, harness: None, status: None, name: name.map(Into::into), title: None, visited: vec![], mirror: None, quiet: false, pinned: false, program: None, files: None, page: None };
+            leaf.program = program.map(|p| wheel_proto::TermProgram { name: p.into(), path: String::new(), argv0: String::new(), script: None });
+            vec![Space { id: "s1".into(), name: "one".into(), dirs: Default::default(), root: Tree::Pane(leaf), status: None, popped: vec![], backgrounded: vec![], frames: Default::default(), muted: false }]
+        };
+        assert!(only_programs_differ(&space(Some("bash"), None), &space(Some("sleep"), None)));
+        assert!(!only_programs_differ(&space(Some("bash"), None), &space(Some("bash"), None)));
+        assert!(!only_programs_differ(&space(Some("bash"), None), &space(Some("sleep"), Some("build"))));
+    }
 
     #[test]
     fn a_plugin_pane_with_a_page_is_served_and_one_with_a_script_is_not() {
