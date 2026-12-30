@@ -267,9 +267,7 @@ impl Client {
                 o.drawn.set(None);
             }
         }
-        self.bodies.drawing(pane);
         let body = self.plugin_body(pane, w, h, window, cx);
-        self.bodies.drew();
         self.plugins.drew(pane);
         // A Button's copy checkmark shows for 1.5 s: the page draws again when the last one ends.
         let shown = std::time::Duration::from_millis(1500);

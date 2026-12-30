@@ -195,7 +195,7 @@ impl Client {
         for part in split_attachments(text) {
             column = match part {
                 Part::Text(words) => column.child(self.history_pieces(agent, &words, texts, cx)
-                    .unwrap_or_else(|| texts.inline("user", &self.linked_text(agent, &words), crate::racks::TEXT_PRIMARY))),
+                    .unwrap_or_else(|| div().child(texts.linked("user", &words, crate::racks::TEXT_PRIMARY, |t| self.linked_text(agent, t))))),
                 Part::Picture(path) => column.child(image_el(&path, "", texts)),
             };
         }

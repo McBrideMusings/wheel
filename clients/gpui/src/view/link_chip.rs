@@ -51,7 +51,7 @@ impl Client {
                 if let Some(title) = meta.title {
                     this.link_chips.titled(&url, &title);
                 }
-                this.row_texts.get_mut().clear();
+                this.kept_rows.get_mut().clear();
                 cx.notify();
             });
         })

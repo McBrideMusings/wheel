@@ -1,7 +1,7 @@
 //! What a change draws again. A notify of the `Client` says anything may have changed, so every
 //! agent body draws again (`observe_bodies`). A change known to reach fewer chats marks those and
 //! draws the window through a view of its own, which leaves the other bodies to replay.
-use super::{Client, Event, Took, composer::ComposerKey};
+use super::{Client, body::Part, Event, Took, composer::ComposerKey};
 use gpui::{Context, IntoElement, Render, Window, div};
 
 /// Draws nothing; its notify makes the `Client` above it draw a frame and notifies nobody else.
@@ -28,22 +28,26 @@ impl Client {
     }
     /// Draw the window's next frame, and again each chat that shows `agent`.
     pub(crate) fn redraw_agent(&mut self, agent: &str, cx: &mut Context<Self>) {
+        self.redraw_part(agent, |_| true, cx);
+    }
+    fn redraw_part(&mut self, agent: &str, part: fn(Part) -> bool, cx: &mut Context<Self>) {
         // A card in any chat may show this agent, and voice mode draws one agent in another's pane.
         if self.voice.is_some() || self.spaces.showing(agent).any(|l| self.card_panes.contains(&l.id)) {
             return cx.notify();
         }
         let page = self.plugins.take_changed();
-        self.bodies.mark(|p| p.leaf.agent.as_deref() == Some(agent), page, cx);
+        self.bodies.mark(|p, of| part(of) && p.leaf.agent.as_deref() == Some(agent), page, cx);
         self.redraw(cx);
     }
-    /// Draw the window's next frame, and again each chat whose composer is `key`: an input outlives
-    /// the agent it was made for, and a mirror draws its source's.
-    pub(super) fn redraw_composer(&mut self, key: &ComposerKey, cx: &mut Context<Self>) {
+    /// Draw the window's next frame, and again the foot of each chat whose composer is `key`: an
+    /// input outlives the agent it was made for, and a mirror draws its source's. With `ticks`,
+    /// the boxes the draft ticks changed, which the conversation draws too.
+    pub(super) fn redraw_composer(&mut self, key: &ComposerKey, ticks: bool, cx: &mut Context<Self>) {
         let agent = self.bodies.placed.values().filter_map(|p| p.leaf.agent.as_ref()).find(|a| self.keys.of(a) == *key).cloned();
-        if let Some(agent) = agent {
-            self.redraw_agent(&agent, cx);
-        } else {
-            cx.notify();
+        match agent {
+            Some(agent) if ticks => self.redraw_agent(&agent, cx),
+            Some(agent) => self.redraw_part(&agent, |part| part == Part::Foot, cx),
+            None => cx.notify(),
         }
     }
     /// Draw the window's next frame and the sidebar's tiles, every chat and page as it was.
@@ -164,7 +168,22 @@ mod tests {
         let mirror = Leaf { mirror: Some(Mirror { source: "p1".into(), title: "mirror".into() }), ..leaf("p2", "agent", Some("a3")) };
         let pane = Box::new(Tree::Pane(leaf("p1", "agent", Some("a3"))));
         show(&mut rig, Tree::Split { id: "x".into(), horizontal: true, ratio: 0.5, a: pane, b: Box::new(Tree::Pane(mirror)) });
-        assert_eq!(drew(&mut rig, |c, cx| c.redraw_composer(&c.keys.of("a1"), cx)), [true, true]);
+        assert_eq!(drew(&mut rig, |c, cx| c.redraw_composer(&c.keys.of("a1"), false, cx)), [true, true]);
+    }
+
+    #[gpui::test]
+    fn typing_replays_the_conversation_unless_it_ticks_a_box(cx: &mut gpui::TestAppContext) {
+        let mut rig = two_chats(cx);
+        let mut drew = |ticks| {
+            let halves = |rig: &mut Rig| rig.window.update(&mut rig.cx, |c, _, _| [Part::Foot, Part::Column].map(|part| c.bodies.draws[&part.scope("p1")])).unwrap();
+            let before = halves(&mut rig);
+            rig.window.update(&mut rig.cx, |c, _, cx| c.redraw_composer(&c.keys.of("a1"), ticks, cx)).unwrap();
+            draw(&mut rig);
+            let after = halves(&mut rig);
+            [after[0] - before[0], after[1] - before[1]]
+        };
+        assert_eq!(drew(false), [1, 0]);
+        assert_eq!(drew(true), [1, 1]);
     }
 
     #[gpui::test]

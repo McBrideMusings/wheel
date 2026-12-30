@@ -149,7 +149,7 @@ pub enum EmbedBody {
     Opening(String),
     Term(gpui::AnyView),
     /// An AgentChat's agent body, under the embed's key.
-    Agent(String, gpui::AnyView),
+    Agent(String, super::body::ChatView),
 }
 
 /// A Terminal embed's terminal, drawn by the client under the embed's key.
@@ -480,7 +480,7 @@ impl Client {
                     let w = if bounds[2] > 0. { bounds[2] } else { page_w };
                     // The rect an agent pane would have for a body `w` × `height`.
                     let rect = Rect { x: bounds[0], y: bounds[1], w: w + 2. + 2. * PAD, h: height + TITLE + 2. * PAD };
-                    EmbedBody::Agent(key.clone(), self.bodies.view(&Placed { leaf: Leaf { id: key, ..leaf }, rect }, (w, height), cx))
+                    EmbedBody::Agent(key.clone(), self.bodies.chat(&Placed { leaf: Leaf { id: key, ..leaf }, rect }, (w, height), cx))
                 }
             };
             els.insert(id, el);
@@ -997,7 +997,7 @@ impl Client {
                 this.selection = None;
                 this.invalidate_bodies(cx);
                 cx.notify();
-            })).child(view).into_any_element(),
+            })).child(view.element()).into_any_element(),
         };
         let cells = d.host.native.embeds.get(&n.id).map(|e| (e.bounds.clone(), e.drawn.clone(), e.clip.clone()));
         let client = cx.entity().downgrade();

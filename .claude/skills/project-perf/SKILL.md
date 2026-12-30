@@ -113,8 +113,9 @@ the rows it shows, and the frame time stays flat as the transcript grows.
 | Measure | Limit | Now (24 turns of 12 paragraphs) | `TURNS=200 PARAS=30` |
 | --- | --- | --- | --- |
 | frames the resize draws | over 30 | 301 | 304 |
-| frames over 34 ms | 10 | 0, max 9.1 ms | 0, max 8.9 ms |
-| p95 frame | under 17 ms | 5.2 ms (mean 2.6) | 4.8 ms (mean 2.5) |
+| frames over 34 ms | 10 | 0, max 7.2 ms | 0, max 8.9 ms |
+| widths at which each conversation draws, of 151 | over 75 | 150 | |
+| p95 frame | under 17 ms | 3.8 ms (mean 2.0) | 4.8 ms (mean 2.5) |
 
 ## hidden turns
 
@@ -143,10 +144,12 @@ ten characters a second into the first chat for 8 s, sends it six messages, then
 the chats it reaches (`clients/gpui/src/view/redraw.rs`): `cx.notify()` on the `Client` says anything may have changed
 and draws every chat, `redraw_agent` draws the chats that show one agent, `redraw` draws none. The second half checks
 what must reach a chat from outside it: the agent a card names replies, is renamed and asks for permission, and a chat
-setting changes.
+setting changes. A chat draws in two halves, counted apart in `/metrics`: its message box and footer (`bodies`) and
+its conversation (`conversations`).
 
 | Measure | Limit | Now | Broken (every change notifies the `Client`) |
 | --- | --- | --- | --- |
+| draws of the conversation above the box typed into, 80 keys | 5 | 4 | 78 |
 | draws of each chat beside the one typed into, 80 keys | 5 | 3 | 78 |
 | draws of each chat beside the one that replies, six replies | 48 | 40 of 104 frames | 104 |
 | chats a carded agent's reply, name or request, or a chat setting, fails to draw | 0 | 0 | |

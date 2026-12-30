@@ -609,7 +609,7 @@ fn command_c_on_a_terminal_copies_the_terminal_selection(cx: &mut TestAppContext
     rig.cx.update(|window, cx| window.draw(cx).clear());
     // A chat reply selected earlier, its pane no longer the one with the keyboard.
     rig.window.update(&mut rig.cx, |c, _, _| {
-        c.row_texts.borrow_mut().entry("a1".into()).or_default().insert(0, vec!["from the chat".into()]);
+        c.kept_rows.borrow_mut().entry("a1".into()).or_default().insert(0, KeptRow { texts: vec![std::rc::Rc::new(wheel_views::chat::Prepared::source("from the chat"))], ..Default::default() });
         c.selection = Some(Selection { agent: "a1".into(), anchor: Pos { row: 0, block: 0, offset: 0 }, head: Pos { row: 0, block: 0, offset: 13 }, dragging: false });
         let model = c.terms.models.get_mut("t1").expect("the terminal has a model");
         model.feed(b"from the terminal");

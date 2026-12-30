@@ -243,9 +243,11 @@ impl Client {
                         let old = this.drafts.get(&this.keys.of(&name)).cloned().unwrap_or_default();
                         if old != value {
                             let value = this.reshape_chips(input, &old, value, window, cx);
+                            let ticks = |draft: &str| wheel_chat::marks::ticked_lines(draft.to_owned());
+                            let ticked = ticks(&old) != ticks(&value);
                             this.drafts.insert(this.keys.of(&name), value);
                             this.draft_edited(&name);
-                            this.redraw_composer(&this.keys.of(&name), cx);
+                            this.redraw_composer(&this.keys.of(&name), ticked, cx);
                         }
                     }
                 })

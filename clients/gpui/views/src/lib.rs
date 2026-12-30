@@ -11,6 +11,7 @@ pub mod editor;
 pub mod lightbox;
 pub mod maths;
 pub mod perms;
+pub mod reply_text;
 pub mod shrink;
 pub mod tile;
 pub mod status;

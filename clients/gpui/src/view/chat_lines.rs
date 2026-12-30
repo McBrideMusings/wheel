@@ -60,11 +60,10 @@ impl Client {
     }
 
     fn redraw_row(&mut self, agent: &str, ix: usize) {
-        let e = self.earlier_len(agent);
         if let Some(column) = self.columns.get(agent) {
-            column.state.remeasure_items(e + ix..e + ix + 1);
+            column.state.remeasure_items(ix..ix + 1);
         }
-        if let Some(rows) = self.row_texts.get_mut().get_mut(agent) {
+        if let Some(rows) = self.kept_rows.get_mut().get_mut(agent) {
             rows.split_off(&ix);
         }
     }

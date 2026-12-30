@@ -10,7 +10,6 @@ pub mod crash_guard;
 pub mod daemon;
 pub mod debug;
 pub mod dictation;
-pub mod earlier;
 pub mod file_chooser;
 pub mod files;
 pub mod focus;

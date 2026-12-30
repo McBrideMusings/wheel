@@ -10,12 +10,17 @@ use wheel_chat::steps::{StepList, StepMark};
 use wheel_chat::subagents::{SubagentRow, SubagentState, Subagents};
 use wheel_proto::{BackgroundTask, TaskKind};
 
-/// What an agent pane draws for its tasks: the strip, the room it takes, and the full view that
-/// replaces the transcript column while open.
+/// What an agent's tasks draw above its composer, and the room it takes.
 #[derive(Default)]
-pub(super) struct TaskParts {
+pub(super) struct TaskStrip {
     pub strip: Option<gpui::Div>,
     pub height: f32,
+}
+
+/// What an agent's tasks draw over its conversation.
+#[derive(Default)]
+pub(super) struct TasksOver {
+    /// The task open in place of the conversation.
     pub full: Option<gpui::Div>,
     /// The subagents' list in the pane's top corner, where the pane has room for it.
     pub corner: Option<gpui::Div>,
@@ -177,13 +182,13 @@ impl Client {
 
     /// The strip, its room and the full view for `agent`'s pane.
     /// Subagents list in the corner when `corner` says there is room, else on a line of their own in the strip.
-    pub(super) fn task_parts(&self, pane: &str, agent: Option<&str>, corner: bool, cx: &mut Context<Self>) -> TaskParts {
-        let Some(agent) = agent else { return TaskParts::default() };
+    pub(super) fn task_strip(&self, pane: &str, agent: Option<&str>, corner: bool, cx: &mut Context<Self>) -> TaskStrip {
+        let Some(agent) = agent else { return TaskStrip::default() };
         let tasks = self.tasks_of(agent);
         let subagents = self.subagents_of(agent);
         let steps = self.steps_of(agent);
         if tasks.is_empty() && subagents.is_none() && steps.is_none() {
-            return TaskParts::default();
+            return TaskStrip::default();
         }
         let none = AgentTasks::default();
         let state = self.running.agents.get(agent).unwrap_or(&none);
@@ -192,17 +197,23 @@ impl Client {
         let steps_h = steps.as_ref().map_or(0., |(list, open)| running::steps_height(list, *open));
         let mut strip = div().flex_none().flex().flex_col().children(steps.map(|(list, open)| self.step_box(agent, &list, open, cx))).when(!others.is_empty(), |d| d.child(self.strip(pane, agent, &others, state, height, cx)));
         height += steps_h;
-        let mut listed = None;
-        if let Some(list) = &subagents {
-            if corner {
-                listed = Some(self.subagent_corner(agent, list, tasks, cx));
-            } else {
-                height += running::subagents_height(list, state.subagents);
-                strip = strip.child(self.subagent_line(agent, list, tasks, state.subagents, cx));
-            }
+        if let Some(list) = subagents.filter(|_| !corner) {
+            height += running::subagents_height(&list, state.subagents);
+            strip = strip.child(self.subagent_line(agent, &list, tasks, state.subagents, cx));
         }
-        let full = state.full.as_ref().and_then(|id| tasks.iter().find(|t| &t.id == id)).map(|task| self.full_view(agent, task, tasks, state, cx));
-        TaskParts { strip: Some(strip), height, full, corner: listed }
+        TaskStrip { strip: Some(strip), height }
+    }
+
+    /// The parts of `agent`'s tasks that lie over its conversation; `corner` when the pane has room for the subagents' list.
+    pub(super) fn tasks_over(&self, agent: Option<&str>, corner: bool, cx: &mut Context<Self>) -> TasksOver {
+        let Some(agent) = agent else { return TasksOver::default() };
+        let tasks = self.tasks_of(agent);
+        let none = AgentTasks::default();
+        let state = self.running.agents.get(agent).unwrap_or(&none);
+        TasksOver {
+            full: state.full.as_ref().and_then(|id| tasks.iter().find(|t| &t.id == id)).map(|task| self.full_view(agent, task, tasks, state, cx)),
+            corner: self.subagents_of(agent).filter(|_| corner).map(|list| self.subagent_corner(agent, &list, tasks, cx)),
+        }
     }
 
     pub(super) fn subagents_of(&self, agent: &str) -> Option<Subagents> {

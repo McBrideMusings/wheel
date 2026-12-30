@@ -4,10 +4,12 @@
 //! paints, so a client can map a point to a byte (selection, links). A press on a picture goes to
 //! the client through `Texts::open_link`.
 use crate::{charts, diagrams};
+pub use crate::reply_text::{KeptRow, Prepared, ReplyText, hover_times};
+use crate::reply_text::Links;
 use gpui::{
     rems,
-    App, ClipboardItem, FontStyle, FontWeight, HighlightStyle, InteractiveElement as _, MouseButton, ParentElement as _, StatefulInteractiveElement as _, StrikethroughStyle,
-    Styled as _, StyledImage as _, StyledText, TextLayout, UnderlineStyle, Window, canvas, div, prelude::FluentBuilder as _, px, relative, rgb, IntoElement as _,
+    App, ClipboardItem, FontWeight, InteractiveElement as _, MouseButton, ParentElement as _, StatefulInteractiveElement as _,
+    Styled as _, StyledImage as _, TextLayout, Window, canvas, div, prelude::FluentBuilder as _, px, relative, rgb, IntoElement as _,
 };
 use std::{cell::RefCell, collections::{HashMap, HashSet}, ops::Range, rc::Rc};
 use wheel_chat::{
@@ -97,9 +99,9 @@ pub struct Drawn {
     pub kind: &'static str,
     pub language: Option<String>,
     pub highlighted: bool,
-    pub text: String,
+    pub text: gpui::SharedString,
     /// The links in `text`: (byte range, address).
-    pub links: Vec<(Range<usize>, String)>,
+    pub links: Links,
     pub layout: TextLayout,
 }
 
@@ -140,6 +142,8 @@ pub type OpenLink = Rc<dyn Fn(&str, &str, Held, &mut Window, &mut App)>;
 /// selection's part of it.
 pub struct Texts<'a> {
     pub agent: String,
+    /// The pane this is in, whose lightbox opens its pictures.
+    pub pane: String,
     pub row: usize,
     pub next: usize,
     pub selection: Option<&'a Selection>,
@@ -147,8 +151,8 @@ pub struct Texts<'a> {
     pub hover: Option<(usize, Range<usize>)>,
     pub drawn: &'a Rc<Scoped<Drawn>>,
     pub pictures: &'a Rc<Scoped<Picture>>,
-    /// The row's texts in block order, when the row's are not kept yet.
-    pub kept: Option<Vec<String>>,
+    /// What was prepared of the row when it drew before, taken out of the client's store while it draws.
+    pub kept: Option<KeptRow>,
     /// The replies' images, and the directory this agent's relative paths start from.
     pub images: &'a ImageState,
     pub dir: String,
@@ -176,125 +180,44 @@ pub struct Texts<'a> {
 }
 impl Texts<'_> {
     /// A text with `runs` already flat; `base` is its colour where no run says otherwise. It is
-    /// recorded in `drawn` when it is painted: a list builds some rows only to measure them,
-    /// and those are never painted.
-    pub fn styled(&mut self, kind: &'static str, text: &str, runs: &[Run], base: u32, language: Option<&str>, highlighted: bool) -> gpui::Div {
+    /// recorded in `drawn` when it is placed: a list builds some rows only to measure them,
+    /// and those are never placed.
+    pub fn styled(&mut self, kind: &'static str, text: &str, runs: &[Run], base: u32, language: Option<&str>, highlighted: bool) -> ReplyText {
         let block = self.next;
         self.next += 1;
+        let kept = self.kept.as_ref().and_then(|row| row.texts.get(block)).filter(|t| t.made_from(text, runs, base, self.look)).cloned();
+        let text = kept.unwrap_or_else(|| Rc::new(self.prepare(text, runs, base)));
+        if let Some(row) = &mut self.kept {
+            row.keep(block, text.clone());
+        }
+        let selected = self.selection.and_then(|s| s.slice(self.row, block, text.text.len()));
+        let hovered = self.hover.as_ref().filter(|(b, _)| *b == block).map(|(_, r)| r.clone());
+        let el = ReplyText::new(format!("{}-{}-{block}", self.agent, self.row), text.clone(), selected, hovered, std::mem::take(&mut self.overlays));
+        self.last_layout = Some(el.layout().clone());
+        let entry = Drawn { agent: self.agent.clone(), row: self.row, block, kind, language: language.map(str::to_owned), highlighted, text: text.text.clone(), links: text.links.clone(), layout: el.layout().clone() };
+        el.recorded(self.drawn, entry)
+    }
+    /// A plain text with the links `find` finds in it, looked for once while the row stays as it is.
+    pub fn linked(&mut self, kind: &'static str, text: &str, base: u32, find: impl Fn(&str) -> Text) -> ReplyText {
+        let text = match &mut self.kept {
+            Some(row) => row.linked(text, find),
+            None => Rc::new(find(text)),
+        };
+        self.inline(kind, &text, base)
+    }
+    fn prepare(&self, text: &str, runs: &[Run], base: u32) -> Prepared {
         // Room for each inline formula that typesets; its picture is painted over it.
         let (size, line, family) = (self.look.size, self.look.size * self.look.line_height as f32, self.look.family);
         let (formulas, agent) = (&self.diagrams.formulas, &self.agent);
-        let mut fitted = vec![];
-        let formula_roomed = markdown::formula_room(text, runs, |tex| {
+        Prepared::new(text, runs, base, self.look, |tex| {
             let drawn = formulas.draw(tex, false, base, size);
             formulas.show(agent, tex, false, drawn.as_ref().map(|f| (f.width, f.height)).map_err(String::as_str));
             let formula = drawn.ok()?;
             // A tall one shrinks to the line.
             let scale = (line / formula.height).min(1.);
             let spaces = (formula.width * scale / formulas.space(family, size)).ceil() as usize;
-            fitted.push((formula, scale));
-            Some(spaces.max(1))
-        });
-        let (text, runs) = match &formula_roomed {
-            Some((text, runs, _)) => (text.as_str(), runs.as_slice()),
-            None => (text, runs),
-        };
-        let roomed = markdown::with_room(text, runs);
-        let (text, runs, swatches, arrows) = match &roomed {
-            Some(r) => (r.text.as_str(), r.runs.as_slice(), r.swatches.clone(), r.arrows.clone()),
-            None => (text, runs, vec![], vec![]),
-        };
-        let selected = self.selection.and_then(|s| s.slice(self.row, block, text.len()));
-        let mut highlights = highlight_runs(text, runs, selected, base, self.look);
-        // Where each formula's mark starts, in order, after any swatch room moved it along.
-        let placed: Vec<usize> = if fitted.is_empty() {
-            vec![]
-        } else {
-            text.char_indices().filter(|&(at, c)| markdown::is_formula_mark(c) && !text[..at].ends_with(markdown::is_formula_mark)).map(|(at, _)| at).collect()
-        };
-        let code = code_ranges(runs);
-        let styled = StyledText::new(text.to_owned()).with_highlights(highlights).with_font_family_overrides(code.iter().map(|r| (r.clone(), MONO.into())).collect::<Vec<_>>());
-        self.last_layout = Some(styled.layout().clone());
-        if let Some(kept) = &mut self.kept {
-            kept.push(text.to_owned());
-        }
-        let entry = Drawn { agent: self.agent.clone(), row: self.row, block, kind, language: language.map(str::to_owned), highlighted, text: text.to_owned(), links: wheel_gpui_core::chat_links::links_of(runs), layout: styled.layout().clone() };
-        let (drawn, scope) = (self.drawn.clone(), self.drawn.scope());
-        let (layout, words) = (styled.layout().clone(), text.to_owned());
-        let swatch_at = styled.layout().clone();
-        let hovered = self.hover.as_ref().filter(|(b, _)| *b == block).map(|(_, r)| r.clone());
-        let pages: Vec<(Range<usize>, bool)> = runs.iter().filter(|r| r.mark.link.as_deref().is_some_and(markdown::is_page)).map(|r| (r.range.clone(), hovered.as_ref().is_some_and(|h| r.range.start >= h.start && r.range.end <= h.end))).collect();
-        let chips: Vec<(Range<usize>, u32)> = runs.iter().filter_map(|r| Some((r.range.clone(), wheel_chat::tags::tag_shades(r.mark.badge?, true).wash))).collect();
-        let (link_layout, link_words) = (styled.layout().clone(), text.to_owned());
-        let formula_at = styled.layout().clone();
-        div()
-            .relative()
-            .when(!pages.is_empty() || !chips.is_empty(), |d| {
-                d.child(canvas(|_, _, _| (), move |_, _, window, _| paint_marks(&link_layout, &link_words, &chips, &pages, &arrows, window)).absolute().size_0())
-            })
-            .when_some((!swatches.is_empty()).then_some(swatches), |d, swatches| {
-                d.child(
-                    canvas(
-                        |_, _, _| (),
-                        move |_, _, window, _| {
-                            let size = window.text_style().font_size.to_pixels(window.rem_size());
-                            let side = size * 0.8;
-                            for (at, rgba) in &swatches {
-                                let Some(p) = swatch_at.position_for_index(*at) else { continue };
-                                let origin = gpui::point(p.x + size * 0.4, p.y + (swatch_at.line_height() - side) / 2.);
-                                window.paint_quad(
-                                    gpui::fill(gpui::Bounds::new(origin, gpui::size(side, side)), gpui::rgba(*rgba))
-                                        .corner_radii(px(2.5))
-                                        .border_widths(px(0.5))
-                                        .border_color(gpui::rgba(racks::TEXT_PRIMARY << 8 | 0x40)),
-                                );
-                            }
-                        },
-                    )
-                    .absolute()
-                    .size_0(),
-                )
-            })
-            .when(!code.is_empty(), |d| {
-                d.child(
-                    canvas(
-                        |_, _, _| (),
-                        move |_, _, window, _| {
-                            let size = window.text_style().font_size.to_pixels(window.rem_size());
-                            for bounds in code_boxes(&layout, &words, &code, size) {
-                                window.paint_quad(gpui::fill(bounds, gpui::rgba(racks::TEXT_PRIMARY << 8 | 0x14)).corner_radii(px(6.)));
-                            }
-                        },
-                    )
-                    .absolute()
-                    .size_0(),
-                )
-            })
-            .child(timed(format!("{}-{}-{block}", self.agent, self.row), text, styled, std::mem::take(&mut self.overlays)))
-            .when(!placed.is_empty(), |d| {
-                let formulas: Vec<_> = placed.into_iter().zip(fitted).collect();
-                d.child(
-                    canvas(
-                        |_, _, _| (),
-                        move |_, _, window, _| {
-                            let size = window.text_style().font_size.to_pixels(window.rem_size());
-                            for (at, (formula, scale)) in &formulas {
-                                let Some(p) = formula_at.position_for_index(*at) else { continue };
-                                // The line's baseline: its middle, down by the x height and a little.
-                                let baseline = p.y + formula_at.line_height() / 2. + size * 0.35;
-                                                // One wider than the whole column shrinks to it, and none runs off its right.
-                                let column = formula_at.bounds();
-                                let scale = scale.min(f32::from(column.size.width) / formula.width);
-                                let left = p.x.min(column.right() - px(formula.width * scale)).max(column.left());
-                                crate::maths::paint(formula, scale, left, baseline, window);
-                            }
-                        },
-                    )
-                    .absolute()
-                    .size_0(),
-                )
-            })
-            .child(canvas(move |_, _, _| drawn.push(&scope, entry), |_, _, _, _| ()).absolute().size_0())
+            Some((formula, scale, spaces.max(1)))
+        })
     }
     /// The source of a block drawn as a picture: it takes a block's place in the row, so a
     /// selection across it copies it. Returns `picture`, tinted while it is selected.
@@ -302,8 +225,8 @@ impl Texts<'_> {
         let selected = self.selection.and_then(|s| s.slice(self.row, self.next, source.len())).is_some();
         let (agent, row, block, len) = (self.agent.clone(), self.row, self.next, source.len());
         self.next += 1;
-        if let Some(kept) = &mut self.kept {
-            kept.push(source.to_owned());
+        if let Some(row) = &mut self.kept {
+            row.keep(block, Rc::new(Prepared::source(source)));
         }
         let (pictures, scope) = (self.pictures.clone(), self.pictures.scope());
         div()
@@ -312,231 +235,9 @@ impl Texts<'_> {
             .when(selected, |d| d.child(div().absolute().inset_0().bg(gpui::rgba(SELECTION << 8 | 0x80))))
             .child(canvas(move |bounds, _, _| pictures.push(&scope, Picture { agent, row, block, len, bounds }), |_, _, _, _| ()).absolute().top_0().left_0().size_full())
     }
-    pub fn inline(&mut self, kind: &'static str, text: &Text, base: u32) -> gpui::Div {
+    pub fn inline(&mut self, kind: &'static str, text: &Text, base: u32) -> ReplyText {
         self.styled(kind, &text.text, &text.runs, base, None, false)
     }
-}
-
-/// `styled`, saying this Mac's time under the pointer on each timestamp written in `text`, and
-/// drawing `overlays` over its link tags.
-fn timed(id: String, text: &str, styled: StyledText, overlays: Vec<gpui::AnyElement>) -> gpui::AnyElement {
-    let times = hover_times(text);
-    if times.is_empty() && overlays.is_empty() {
-        return styled.into_any_element();
-    }
-    let over = wheel_gpui_core::link_chips::ranges(text).into_iter().zip(overlays).collect();
-    Timed { id, text: text.to_owned(), styled, times, over }.into_any_element()
-}
-
-/// A text with a hover area of its own over each timestamp: one tooltip for the whole text would
-/// keep the first time it showed until the pointer left the text.
-struct Timed {
-    id: String,
-    text: String,
-    styled: StyledText,
-    times: Vec<(Range<usize>, String)>,
-    over: Vec<(Range<usize>, gpui::AnyElement)>,
-}
-
-impl gpui::IntoElement for Timed {
-    type Element = Self;
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
-impl gpui::Element for Timed {
-    type RequestLayoutState = ();
-    /// The hover areas, laid out where this frame put their times.
-    type PrepaintState = Vec<gpui::AnyElement>;
-
-    fn id(&self) -> Option<gpui::ElementId> {
-        None
-    }
-
-    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
-        None
-    }
-
-    fn request_layout(&mut self, id: Option<&gpui::GlobalElementId>, inspector: Option<&gpui::InspectorElementId>, window: &mut Window, cx: &mut App) -> (gpui::LayoutId, ()) {
-        self.styled.request_layout(id, inspector, window, cx)
-    }
-
-    fn prepaint(&mut self, id: Option<&gpui::GlobalElementId>, inspector: Option<&gpui::InspectorElementId>, bounds: gpui::Bounds<gpui::Pixels>, state: &mut (), window: &mut Window, cx: &mut App) -> Vec<gpui::AnyElement> {
-        self.styled.prepaint(id, inspector, bounds, state, window, cx);
-        let layout = self.styled.layout().clone();
-        let mut areas = vec![];
-        for (n, (range, says)) in self.times.iter().enumerate() {
-            for (line, area) in line_spans(&layout, &self.text, range).into_iter().enumerate() {
-                let mut el = div()
-                    .id(gpui::SharedString::from(format!("time-{}-{n}-{line}", self.id)))
-                    .w(area.size.width)
-                    .h(area.size.height)
-                    .tooltip(wheel_plugin_view::tooltip::tip(says))
-                    .into_any_element();
-                el.prepaint_as_root(area.origin, area.size.map(gpui::AvailableSpace::Definite), window, cx);
-                areas.push(el);
-            }
-        }
-        for (range, chip) in self.over.drain(..) {
-            let Some(area) = line_spans(&layout, &self.text, &range).into_iter().next() else { continue };
-            let height = px(20.);
-            let mut el = div().w(area.size.width).h(height).child(chip).into_any_element();
-            let origin = gpui::point(area.origin.x, area.origin.y + (area.size.height - height) / 2.);
-            el.prepaint_as_root(origin, gpui::size(area.size.width, height).map(gpui::AvailableSpace::Definite), window, cx);
-            areas.push(el);
-        }
-        areas
-    }
-
-    fn paint(&mut self, id: Option<&gpui::GlobalElementId>, inspector: Option<&gpui::InspectorElementId>, bounds: gpui::Bounds<gpui::Pixels>, state: &mut (), areas: &mut Vec<gpui::AnyElement>, window: &mut Window, cx: &mut App) {
-        self.styled.paint(id, inspector, bounds, state, &mut (), window, cx);
-        for area in areas {
-            area.paint(window, cx);
-        }
-    }
-}
-
-/// The box `range` of `text` covers on each line `layout` draws it on. GPUI gives the character a
-/// line wraps at the end of the line above, so a wrapped line's own left edge is worked out here.
-fn line_spans(layout: &TextLayout, text: &str, range: &Range<usize>) -> Vec<gpui::Bounds<gpui::Pixels>> {
-    // (top, first x, last char's x) of each line.
-    let mut lines: Vec<(gpui::Pixels, gpui::Pixels, gpui::Pixels)> = vec![];
-    for (ix, _) in text[range.clone()].char_indices() {
-        let Some(p) = layout.position_for_index(range.start + ix) else { continue };
-        match lines.last_mut() {
-            Some(line) if line.0 == p.y => line.2 = p.x,
-            _ => lines.push((p.y, p.x, p.x)),
-        }
-    }
-    let end = layout.position_for_index(range.end);
-    let (height, left) = (layout.line_height(), layout.bounds().left());
-    let count = lines.len();
-    lines.into_iter().enumerate().filter_map(|(n, (y, first, last))| {
-        // A centred line starts away from the left edge: its first character is about this wide.
-        let x0 = if n == 0 { first } else if first - left < height { left } else { first - height * 0.35 };
-        let right = if n + 1 < count { last } else { end.filter(|e| e.y == y).map_or(last + height / 2., |e| e.x) };
-        (right > x0).then(|| gpui::Bounds::from_corners(gpui::point(x0, y), gpui::point(right, y + height)))
-    }).collect()
-}
-
-/// The marks a text draws outside its glyphs: a wash behind each chip, dots under each web link,
-/// which its own underline replaces while the pointer is on it, and the arrow after it.
-fn paint_marks(layout: &TextLayout, text: &str, chips: &[(Range<usize>, u32)], pages: &[(Range<usize>, bool)], arrows: &[usize], window: &mut Window) {
-    let size = window.text_style().font_size.to_pixels(window.rem_size());
-    for (range, wash) in chips {
-        let height = size * 1.43;
-        for b in line_spans(layout, text, range) {
-            let top = b.top() + (b.size.height - height) / 2.;
-            window.paint_quad(gpui::fill(gpui::Bounds::new(gpui::point(b.left(), top), gpui::size(b.size.width, height)), rgb(*wash)).corner_radii(height / 2.));
-        }
-    }
-    let quiet = rgb(design::DARK.text_2);
-    for (range, _) in pages.iter().filter(|(_, hovered)| !hovered) {
-        for b in line_spans(layout, text, range) {
-            let y = b.top() + b.size.height / 2. + size * 0.62;
-            let mut line = gpui::PathBuilder::stroke(px(1.)).dash_array(&[px(1.), px(1.5)]);
-            line.move_to(gpui::point(b.left(), y));
-            line.line_to(gpui::point(b.right(), y));
-            if let Ok(path) = line.build() {
-                window.paint_path(path, quiet);
-            }
-        }
-    }
-    for at in arrows {
-        let Some(p) = layout.position_for_index(*at) else { continue };
-        let side = size * 0.45;
-        let (left, top) = (p.x + size * 0.28, p.y + (layout.line_height() - side) / 2.);
-        let mut arrow = gpui::PathBuilder::stroke(px(1.2));
-        arrow.move_to(gpui::point(left, top + side));
-        arrow.line_to(gpui::point(left + side, top));
-        arrow.move_to(gpui::point(left + side * 0.15, top));
-        arrow.line_to(gpui::point(left + side, top));
-        arrow.line_to(gpui::point(left + side, top + side * 0.85));
-        if let Ok(path) = arrow.build() {
-            window.paint_path(path, quiet);
-        }
-    }
-}
-
-/// The timestamps written in `text` and what hovering each says.
-pub fn hover_times(text: &str) -> Vec<(Range<usize>, String)> {
-    use wheel_gpui_core::strip::{hover_time, local_time, timestamps};
-    timestamps(text).into_iter().map(|(r, unix)| (r.clone(), hover_time(&text[r], &local_time(unix)))).collect()
-}
-
-/// The byte ranges of `runs` set as inline code, sorted and merged.
-fn code_ranges(runs: &[Run]) -> Vec<Range<usize>> {
-    let mut out: Vec<Range<usize>> = vec![];
-    for r in markdown::flatten(runs).into_iter().filter(|r| r.mark.code) {
-        match out.last_mut() {
-            Some(last) if last.end == r.range.start => last.end = r.range.end,
-            _ => out.push(r.range),
-        }
-    }
-    out
-}
-
-/// The rounded boxes behind inline code (RowView.swift's `InlineCodeBoxes`): one per line each
-/// range of `text` covers in `layout`, 4 points wider on each side and as tall as the type.
-fn code_boxes(layout: &TextLayout, text: &str, ranges: &[Range<usize>], size: gpui::Pixels) -> Vec<gpui::Bounds<gpui::Pixels>> {
-    let height = size * 1.2;
-    ranges.iter().flat_map(|range| line_spans(layout, text, range)).map(|line| {
-        let top = line.top() + (line.size.height - height) / 2.;
-        gpui::Bounds::from_corners(gpui::point(line.left() - px(4.), top), gpui::point(line.right() + px(4.), top + height))
-    }).collect()
-}
-
-/// GPUI highlight runs for `text`: the marks' styles, with the selection's background laid over
-/// `selected`. Ranges come out sorted and disjoint, as `StyledText` needs.
-pub fn highlight_runs(text: &str, runs: &[Run], selected: Option<Range<usize>>, base: u32, look: ChatType) -> Vec<(Range<usize>, HighlightStyle)> {
-    let mut all: Vec<Run> = runs.to_vec();
-    if let Some(sel) = selected {
-        let (mut a, mut b) = (sel.start, sel.end);
-        while !text.is_char_boundary(a) {
-            a -= 1;
-        }
-        while !text.is_char_boundary(b) {
-            b += 1;
-        }
-        all.push(Run { range: a..b, mark: Mark { selected: true, ..Mark::default() } });
-    }
-    markdown::flatten(&all).into_iter().map(|r| (r.range, style_of(&r.mark, base, look))).collect()
-}
-
-fn style_of(mark: &Mark, base: u32, look: ChatType) -> HighlightStyle {
-    let mut style = HighlightStyle { color: Some(rgb(mark.color.unwrap_or(base)).into()), ..HighlightStyle::default() };
-    if mark.bold {
-        style.font_weight = Some(FontWeight(look.bold_weight));
-        if mark.color.is_none() {
-            style.color = Some(rgb(look.bold_colour()).into());
-        }
-    }
-    if mark.italic {
-        style.font_style = Some(FontStyle::Italic);
-    }
-    if let Some(badge) = mark.badge {
-        style.color = Some(rgb(wheel_chat::tags::tag_shades(badge, true).text).into());
-        style.font_weight = Some(FontWeight(550.));
-    }
-    if mark.link.as_deref().is_some_and(markdown::is_page) {
-        // Its dots and arrow are painted (`paint_marks`).
-        style.color = Some(rgb(racks::TEXT_STRONG).into());
-    } else if let Some(link) = &mark.link {
-        style.color = Some(rgb(LINK).into());
-        style.underline = Some(UnderlineStyle { thickness: px(1.), color: None, wavy: false });
-        // A file link is a chip, its buttons on its card (`link_card`).
-        if link.starts_with("wheel://file/") {
-            style.background_color = Some(rgb(FILE_CHIP).into());
-        }
-    }
-    if mark.strike {
-        style.strikethrough = Some(StrikethroughStyle { thickness: px(1.), color: None });
-    }
-    if mark.selected {
-        style.background_color = Some(rgb(SELECTION).into());
-    }
-    style
 }
 
 /// What a press on a reply's icon does.
@@ -611,7 +312,7 @@ fn is_suggestions(block: &Block) -> bool {
 pub fn blocks_el(blocks: &[Block], texts: &mut Texts, highlights: &Highlights, cx: &mut App) -> gpui::Div {
     let look = texts.look;
     let half = line_spacing(METRICS.size, look.line_height) as f32 / 2.;
-    let mut col = div().flex().flex_col().line_height(relative(look.line_height as f32)).text_color(rgb(racks::TEXT_PRIMARY));
+    let mut col = div().line_height(relative(look.line_height as f32)).text_color(rgb(racks::TEXT_PRIMARY));
     let mut above: Option<Spacing> = None;
     for block in blocks.iter().filter(|b| !is_suggestions(b)) {
         let here = spacing_of(block, look);
@@ -634,7 +335,7 @@ pub fn block_el(block: &Block, texts: &mut Texts, highlights: &Highlights, cx: &
         }
         Block::List(items) => {
             let size = texts.look.size;
-            let mut list = div().flex().flex_col();
+            let mut list = div();
             for item in items {
                 // The item's text two ems in, a bullet just inside its edge (`ChatListMarker.inset`).
                 // The marker sits on the item's first line, a line box tall.
@@ -823,7 +524,7 @@ fn wrap_button(place: Place, texts: &Texts) -> (gpui::AnyElement, bool) {
 }
 
 /// `text`, code already styled, in the block's type: its long lines wrapping, or scrolling sideways.
-fn code_body(id: String, wrap: bool, text: gpui::Div) -> gpui::Div {
+fn code_body(id: String, wrap: bool, text: ReplyText) -> gpui::Div {
     let set = div().font_family(MONO).text_size(px(METRICS.code_size as f32)).line_height(relative(1.5));
     if wrap {
         return set.child(div().px(px(14.)).pt(px(6.)).pb(px(12.)).child(text));
@@ -917,7 +618,7 @@ pub fn image_el(src: &str, alt: &str, texts: &mut Texts) -> gpui::Div {
     }
     let load = match file {
         Some(path) => texts.images.shown(&texts.agent, texts.row, &texts.dir, &path),
-        // A file preview and an earlier conversation take no clicks on their text.
+        // A file preview takes no clicks on their text.
         None if is_web(src) && !texts.agent.starts_with("files:") && !texts.agent.contains('~') => match texts.images.web(&texts.agent, texts.row, &texts.dir, src) {
             Some(load) => load,
             None => {
@@ -936,7 +637,7 @@ pub fn image_el(src: &str, alt: &str, texts: &mut Texts) -> gpui::Div {
             let playing = gpui::ElementId::Name(format!("picture-{}", image.id).into());
             let address = if is_web(src) { src.to_owned() } else { Target::File { path: full, line: None }.address() };
             let (agent, open) = (texts.agent.clone(), texts.open_link.clone());
-            let (lightbox, pane) = (texts.diagrams.lightbox.clone(), texts.pictures.scope());
+            let (lightbox, pane) = (texts.diagrams.lightbox.clone(), texts.pane.clone());
             let shown = (source(image.clone()), (width as f32, height as f32), if alt.is_empty() { src.to_owned() } else { alt.to_owned() });
             let video = is_video(src);
             let picture = div().relative().child(
@@ -966,7 +667,6 @@ pub fn image_el(src: &str, alt: &str, texts: &mut Texts) -> gpui::Div {
     }
 }
 
-
 /// The mark over a video's first frame.
 fn play_mark() -> gpui::Div {
     div().absolute().top_0().left_0().size_full().flex().items_center().justify_center().child(
@@ -984,17 +684,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn bold_is_strong_unless_the_run_has_its_own_colour() {
-        let bold = |mark: Mark| style_of(&mark, racks::TEXT_REPLY, ChatType::default());
-        let plain = bold(Mark { bold: true, ..Mark::default() });
-        assert_eq!((plain.color, plain.font_weight), (Some(rgb(racks::TEXT_STRONG).into()), Some(FontWeight(700.))));
-        assert_eq!(bold(Mark { bold: true, color: Some(0xff0000), ..Mark::default() }).color, Some(rgb(0xff0000).into()));
-        assert_eq!(bold(Mark { bold: true, link: Some("https://a.b".into()), ..Mark::default() }).color, Some(rgb(racks::TEXT_STRONG).into()));
-        assert_eq!(bold(Mark { bold: true, link: Some("wheel://pane/p1".into()), ..Mark::default() }).color, Some(rgb(LINK).into()));
-        assert_eq!(bold(Mark::default()).color, Some(rgb(racks::TEXT_REPLY).into()));
-    }
-
-    #[test]
     fn spacing_matches_wheelui() {
         let half = line_spacing(METRICS.size, METRICS.line_height) as f32 / 2.;
         let p = Block::Paragraph(Text::default());
@@ -1003,11 +692,5 @@ mod tests {
         assert!((gap_between(&spacing_of(&p, ChatType::default()), &spacing_of(&p, ChatType::default()), half) - METRICS.paragraph_spacing as f32).abs() < 0.01);
         // A code block sits `code.block.spacing` under the text's glyphs.
         assert!((gap_between(&spacing_of(&p, ChatType::default()), &spacing_of(&code, ChatType::default()), half) - (METRICS.code_block_spacing as f32 - half)).abs() < 0.01);
-    }
-
-    #[test]
-    fn code_ranges_merge_touching_runs() {
-        let code = |r: Range<usize>, bold: bool| Run { range: r, mark: Mark { code: true, bold, ..Mark::default() } };
-        assert_eq!(code_ranges(&[code(2..4, false), code(4..6, true), code(8..9, false)]), vec![2..6, 8..9]);
     }
 }
