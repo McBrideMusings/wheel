@@ -74,13 +74,6 @@ pub fn allows_inline_frame(target: &str, main_frame: bool) -> bool {
     !main_frame && matches!(target, "about:srcdoc" | "about:blank")
 }
 
-/// The daemon address and token a pane's socket address (`ws://host:port/ws?token=…`) names.
-pub fn daemon_of(ws: &str) -> Option<(String, String)> {
-    let (base, query) = ws.split_once('?')?;
-    let token = query.split('&').find_map(|kv| kv.strip_prefix("token="))?;
-    Some((base.to_owned(), token.to_owned()))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -135,7 +128,6 @@ mod tests {
             assert!(!in_folder(other, "p2"), "{other}");
         }
         assert!(in_folder("wheel-page://pages/artifacts/p2/b.html#x", "p2"));
-        assert_eq!(daemon_of("ws://127.0.0.1:7499/ws?token=abc&x=1"), Some(("ws://127.0.0.1:7499/ws".into(), "abc".into())));
     }
 
     #[test]

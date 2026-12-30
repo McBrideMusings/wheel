@@ -152,7 +152,7 @@ impl Client {
                     self.card_holders.insert(slot.id.clone(), pane);
                 }
                 let page = crate::layout::ServedPage { name: slot.name.clone(), scope: slot.scope.name().to_string(), path: String::new() };
-                self.native.open_artifact(&slot.id, &page, space.as_deref(), &cwd, &self.endpoint.daemon());
+                self.native.open_artifact(&slot.id, &page, &cwd, &self.endpoint.daemon());
                 self.log_local(format!("card view opened: {} for artifact {} ({})", slot.id, slot.name, slot.scope.name()));
             }
             let b = rect_of(slot.bounds);

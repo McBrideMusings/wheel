@@ -245,13 +245,23 @@ impl Keys {
         json!({"sent": sent, "item": title, "target": class_of(&target), "enabled": true})
     }
 
+    /// GPUI's view is the window's first responder.
+    pub fn root_focused(&self) -> bool {
+        self.root.window().and_then(|w| w.firstResponder()).is_some_and(|r| same(&*r, &*self.root))
+    }
+
+    /// The address of the slot that held the keyboard before the last routed key.
+    pub fn held_slot(&self) -> Option<usize> {
+        self.held.get()
+    }
+
     /// The window's keyboard and visibility; `panes` is empty for the pane host to fill.
     pub fn status(&self) -> Value {
         let window = self.root.window();
         let responder = window.as_ref().and_then(|w| w.firstResponder());
         json!({
             "pid": std::process::id(), "errors": [],
-            "root_focused": responder.as_deref().is_some_and(|r| same(r, &*self.root)),
+            "root_focused": self.root_focused(),
             "held_slot": self.held.get(),
             "first_responder": responder.map_or_else(|| "nil".to_owned(), |r| class_of(&r)),
             "key_window": window.as_ref().is_some_and(|w| w.isKeyWindow()),

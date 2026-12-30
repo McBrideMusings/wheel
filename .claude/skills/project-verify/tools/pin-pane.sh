@@ -165,7 +165,7 @@ loaded() { for _ in $(seq 1 100); do [ "$(beats "$1")" -ge 1 ] && return 0; slee
 loaded alive-bgpinned && pass "a backgrounded pinned page loads when the app starts" || fail "a backgrounded pinned page did not load at start"
 
 # Unpinned, the page closes: pinning it again loads it afresh.
-loads() { grep -c "pane $BG_PINNED: pinned, loaded unseen" "$T/home/Library/Logs/wheel-dev/mac-app/spool.jsonl"; }
+loads() { grep -c "pane $BG_PINNED: pinned, loaded unseen" "$T/home/Library/Logs/"wheel*/mac-app/spool.jsonl; }
 N=$(loads)
 w pane pin "$BG_PINNED" off > /dev/null
 sleep 2

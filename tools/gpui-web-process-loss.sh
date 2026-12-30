@@ -52,7 +52,7 @@ SPACE=$(w space new --dir "$T/proj")
 PANE=$(w pane ls | awk -v s="$SPACE" '$1 == s {print $2; exit}')
 SITE=$(w artifact new site --space "$SPACE")
 cat > "$SITE/index.html" <<'HTML'
-<!doctype html><title>gpu</title>
+<!doctype html><meta name="wheel-scripts" content="any"><title>gpu</title>
 <style>body { margin: 0; background: #2a7; } canvas { display: block; }</style>
 <canvas id=c width=400 height=300></canvas>
 <script>
