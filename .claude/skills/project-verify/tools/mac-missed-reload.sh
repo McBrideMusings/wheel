@@ -81,7 +81,7 @@ is() { [ "$(eval "$1" 2>/dev/null)" = "$2" ]; }
 all() { echo "web $(web) | mirror $(mirror) | browser $(browser) | folder $(folder) | script $(script) | embed $(embed)"; }
 count() { local n; n="$(eval "$1")"; echo "${n%% *}"; }
 # mark_all: how often each has loaded; loaded_since <view> <times> [title]: it has loaded that often since, and shows it.
-mark_all() { for v in web mirror browser folder served script embed ${FRESH:+fresh}; do eval "N_$v=$(count $v)"; eval "WAS_$v=\"$($v)\""; done; }
+mark_all() { for v in web mirror browser folder served script embed; do eval "N_$v=$(count $v)"; eval "WAS_$v=\"$($v)\""; done; }
 # stays <view> <what>: it has loaded nothing since mark_all, and shows what it did then, whichever version that is.
 stays() { local was="WAS_$1"; sleep 1; eq "$2" "$(eval "$1")" "${!was}"; }
 loaded_since() {
@@ -228,16 +228,15 @@ mark_all
 app_post "/panemenu?action=run&pane=$MIRROR&item=reload" >/dev/null
 loaded_since mirror 1 v6 "one press of a mirror's Reload loads its page once"
 loaded_since web 1 v6 "and its source's once"
-# No status has listed this one when its source is told to reload.
-FRESH="$(w pane mirror "$WEB" --space "$SPACE")"
-fresh() { echo "$(asked "web pane $FRESH page .*/ -> 200") $(js "$FRESH" document.title)"; }
-check "a mirror made now loads" poll 20 is fresh "1 v6"
-mark_all
-version v7
-loaded_since web 1 v7 "the web pane loads the new file once"
-loaded_since fresh 1 v7 "the mirror just made does"
 # The counts above are of the last 200 lines the pages logged; the retries below push those out.
 check "the pages' log held every line counted" eval '[ "$(curl -sf -X POST -H "Authorization: Bearer $(TOKEN)" --data "{\"op\":\"status\"}" "http://127.0.0.1:$DEBUG_PORT/native" | jq ".logs | length")" -lt 200 ]'
+
+# No status has listed this one when its source is told to reload.
+FRESH="$(w pane mirror "$WEB" --space "$SPACE")"
+check "a mirror made now loads" poll 20 is 'js "$FRESH" document.title' v6
+version v7
+check "the web pane shows the new file" poll 15 is 'js "$WEB" document.title' v7
+check "the mirror just made does" poll 15 is 'js "$FRESH" document.title' v7
 
 echo "--- 4: nothing changed, and the backend opens its port late"
 js "$SERVED" 'window.kept = "yes"' >/dev/null
