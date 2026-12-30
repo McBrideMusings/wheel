@@ -29,7 +29,7 @@ cleanup() {
 trap cleanup EXIT
 
 rm -rf "$T"
-mkdir -p "$T/support" "$T/logs" "$T/plugins" "$T/proj"
+mkdir -p "$T/support" "$T/logs" "$T/plugins" "$T/proj" "$T/home"
 : > "$T/machine.toml"
 ln -s "$ROOT/tools/fixtures/plugins/rows" "$T/plugins/rows"
 
@@ -48,7 +48,8 @@ SPACE=$(w space new --dir "$T/proj")
 PANE=$(w pane ls | awk -v s="$SPACE" '$1 == s {print $2; exit}')
 w pane kind "$PANE" plugin --plugin rows --plugin-pane rows > /dev/null
 
-env -u WHEEL_SPACE -u WHEEL_PANE WHEEL_HIDDEN=1 WHEEL_DEBUG_PORT=$DEBUG WHEEL_URL="ws://127.0.0.1:$PORT/ws" \
+# A HOME of its own: under the real one the app reads the paired servers and dials them.
+env -u WHEEL_SPACE -u WHEEL_PANE HOME="$T/home" WHEEL_HIDDEN=1 WHEEL_DEBUG_PORT=$DEBUG WHEEL_URL="ws://127.0.0.1:$PORT/ws" \
   WHEEL_TOKEN_FILE="$T/support/token" WHEEL_CLIENT_SPACE="$SPACE" \
   "$APP/Contents/MacOS/Wheel" --space "$SPACE" > "$T/app.out" 2>&1 &
 PIDS+=($!)
