@@ -25,7 +25,7 @@
 #     a press on A's tab follows, and still moves to B after a focus request on A (wheel-k25p).
 #   - (ADR-0062, through this Mac's sshd when it needs no prompt) a host whose address is
 #     ssh://127.0.0.1 shows B's space through ssh's forward, which ends when the app is killed.
-#   - the Add Remote Host panel refuses a bare name and an ssh:// address with no login, asks an
+#   - the Add Remote Host field refuses a bare name and an ssh:// address with no login, asks an
 #     https:// address for its code and pairs at the typed name under the code's pin, refuses an
 #     address already saved, keeps a cancelled attempt's result out of a later panel,
 #     adds an ssh:// login's address to B, and refuses an address already saved.
@@ -250,6 +250,7 @@ debug POST "/rename?window=$W1&kind=server&action=begin" > /dev/null
 [ "$(debug GET "/state?window=$W1" | field "d['settings']['open'] and d['settings']['tab'] == 'connections'")" = True ] && pass "Add Remote Host… opens Settings on Connections" || fail "Add Remote Host: $(debug GET "/state?window=$W1" | field "d['settings']")"
 [ -n "${SHOTS:-}" ] && debug POST "/window/snapshot?window=$W1&path=$SHOTS/add-server.png" > /dev/null
 debug POST "/rename?window=$W1&kind=server&action=cancel" > /dev/null
+debug POST "/settings?window=$W1&action=close" > /dev/null
 
 # The sidebar lists both machines, each with its sessions and tabs; a press on B's tab moves W1
 # there, and a press on this Mac's tab moves it back.
@@ -462,7 +463,7 @@ else
   echo "SKIP ssh:// route: ssh to 127.0.0.1 needs a prompt"
 fi
 
-# The Add Remote Host panel (ADR-0062) takes an address: each form it refuses says why; an
+# The Add Remote Host field (ADR-0062) takes an address: each form it refuses says why; an
 # https:// address asks for B's pairing code and is dialled at the name typed, under the code's
 # pin; one already saved is refused; a cancelled attempt never reaches a later panel; an ssh:// login
 # (when ssh to 127.0.0.1 needs no prompt) adds B through its far end, and typing it again is
@@ -475,7 +476,7 @@ launch_app "$T/app-panel.out" --space "$SA"
 unset WHEEL_SSH_REMOTE_WHEEL
 WP=$(debug GET /state | field "d['window']")
 enc() { python3 -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.argv[1], safe=""))' "$1"; }
-# panel <name>: commit <name> in the panel; prints its state afterwards (None once it closed).
+# panel <name>: commit <name> in the field; prints its state afterwards.
 panel() { debug POST "/rename?window=$WP&kind=server&action=commit&name=$(enc "$1")" > /dev/null; debug GET "/state?window=$WP" | field "d['window_info']['add_host']"; }
 edit_field() { debug GET "/state?window=$WP" | field "d['window_info']['add_host'].get('$1')"; }
 # idle: the field is empty and waits on nothing, as after a host was added.

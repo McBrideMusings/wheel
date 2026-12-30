@@ -5,7 +5,7 @@
 # Surfaces and states (DESIGN.md names each):
 #   window : no-spaces, empty-pane, grid (a terminal beside an agent), sidebar-open,
 #            sidebar-sessions (two sessions of two tabs, the second folded to its divider),
-#            add-host (the Add Remote Host panel), add-host-error (it after Return with no address),
+#            add-host (Settings > Connections as Add Remote Host opens it), add-host-error (it after Return with no address),
 #            add-host-code (it after an https:// address, asking for the pairing code)
 #   chat   : empty, finished, markdown (bold, heading, list, table, quote, alert, code), tags, tags-limited, tags-narrow and tags-wrapped
 #            (the shared sample reply: cards, step boxes, chips, in a full pane, in the column of chat.limit_width, beside another
@@ -108,8 +108,8 @@ for state in "${want[@]}"; do
   [ -n "$FOLD_SESSION" ] && app_post "/sidebarpress?id=fold-session&session=$FOLD_SESSION" >/dev/null
   case "$state" in
     window:add-host) app_post "/rename?kind=server&action=begin" >/dev/null ;;
-    window:add-host-error) app_post "/rename?kind=server&action=commit&name=" >/dev/null ;;
-    window:add-host-code) app_post "/rename?kind=server&action=commit&name=https%3A%2F%2Fbox.local" >/dev/null ;;
+    window:add-host-error) app_post "/rename?kind=server&action=begin" >/dev/null; app_post "/rename?kind=server&action=commit&name=" >/dev/null ;;
+    window:add-host-code) app_post "/rename?kind=server&action=begin" >/dev/null; app_post "/rename?kind=server&action=commit&name=https%3A%2F%2Fbox.local" >/dev/null ;;
   esac
   # The new chat states name their window: wide enough for the subagents' corner, or tall enough for the whole reply.
   case "$state" in
@@ -151,7 +151,8 @@ for state in "${want[@]}"; do
     [ "$(st '[.code_wraps[].pressed] == [true]')" = true ] || { echo "shots.sh: the wrap button at $at did not turn on" >&2; FAIL=$((FAIL + 1)); }
   fi
   out="$SHOTS/${state%%:*}-${state#*:}.png"
-  app_post "/window/snapshot?path=$out" >/dev/null
+  of=""; case "$state" in window:add-host*) of="&of=settings" ;; esac
+  app_post "/window/snapshot?path=$out$of" >/dev/null
   # The covered composer: typing shows it with the text kept; Return over a draft shows it and sends nothing.
   if [ "$state" = chat:request-expanded ]; then
     card() { st '[.. | .perm_card? | objects][0]'; }
@@ -167,6 +168,7 @@ for state in "${want[@]}"; do
   fi
   if [ -s "$out" ]; then echo "$out"; else echo "shots.sh: no snapshot for $state" >&2; FAIL=$((FAIL + 1)); fi
   app_post "/rename?kind=server&action=cancel" >/dev/null 2>&1 || true
+  app_post "/settings?action=close" >/dev/null 2>&1 || true
   for s in $(w space ls | jq -r '.spaces[].id'); do w space close "$s" >/dev/null 2>&1 || true; done
   [ -n "$FOLD_SESSION" ] && { w session close "$FOLD_SESSION" >/dev/null 2>&1 || true; }
 done

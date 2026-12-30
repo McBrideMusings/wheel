@@ -107,7 +107,7 @@ pub fn merge(list: &[Server], own: &[String], peers: &[(Peer, Probe)], announced
         // wheeld announces a host name of its own, so the machine is known by the instance name.
         let short = a.name.split('.').next().unwrap_or_default().to_ascii_lowercase();
         let address = Some(format!("https://{host}:{}", a.port));
-        if mine(&short) || listed(list, &[&short, host, &a.name], &a.id) {
+        if mine(&short) || mine(&a.id) || listed(list, &[&short, host, &a.name], &a.id) {
             continue;
         }
         // A device the tailnet already shows keeps one row, and takes this address if it had none.
@@ -178,10 +178,11 @@ fn browse() -> Vec<Announced> {
     found
 }
 
-/// Look on the tailnet and the local network for devices `list` lacks. Blocks for a few seconds:
+/// Look on the tailnet and the local network for devices `list` lacks; `ids` are the server ids
+/// already connected, this Mac's own included. Blocks for a few seconds:
 /// run it off the main thread. A scratch HOME (a check) sends nothing on the local network, which
 /// would raise macOS's permission dialog.
-pub fn look(list: &[Server], scratch: bool) -> (Vec<Found>, Option<String>) {
+pub fn look(list: &[Server], ids: Vec<String>, scratch: bool) -> (Vec<Found>, Option<String>) {
     std::thread::scope(|scope| {
         let lan = scope.spawn(move || if scratch { vec![] } else { browse() });
         let (json, note) = match tailscale_status(scratch) {
@@ -189,7 +190,7 @@ pub fn look(list: &[Server], scratch: bool) -> (Vec<Found>, Option<String>) {
             Err(note) => (String::new(), Some(note)),
         };
         let (mut own, peers) = parse_status(&json);
-        own.extend(own_name());
+        own.extend(own_name().into_iter().chain(ids));
         let probes: Vec<_> = peers.into_iter().map(|p| {
             scope.spawn(move || {
                 let node = p.short().starts_with("wheel-");
@@ -230,6 +231,9 @@ mod tests {
         // A tailnet peer that answers nothing still gets its row from the local network.
         let quiet = merge(&[], &[], &[(peer("studio"), no)], &[Announced { name: "studio".into(), host: "wheel-s.local.".into(), port: 7430, id: "s".into() }]);
         assert_eq!(quiet.len(), 1);
+        // This Mac's own wheeld, announced under a name of the person's choosing, is known by its id.
+        let own = Announced { name: "Studio Server".into(), host: "wheel-m.local.".into(), port: 7430, id: "m".into() };
+        assert!(merge(&[], &["m".into()], &[], &[own]).is_empty());
     }
 
     #[test]

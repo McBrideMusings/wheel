@@ -119,8 +119,9 @@ impl Client {
             return;
         }
         let scratch = !crate::servers::own_home();
+        let ids: Vec<String> = crate::directory::groups().into_iter().map(|g| g.id).filter(|id| !id.is_empty()).collect();
         let job = cx.background_executor().spawn(async move {
-            crate::discover::look(&crate::servers::load(&crate::servers::default_file()), scratch)
+            crate::discover::look(&crate::servers::load(&crate::servers::default_file()), ids, scratch)
         });
         cx.spawn(async move |this, cx| {
             let (found, note) = job.await;

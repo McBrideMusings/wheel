@@ -1104,6 +1104,9 @@ impl Client {
             self.ask_settings_status();
             self.ask_remote();
             self.check_command_line();
+            if self.settings.tab == Tab::Connections {
+                self.look_for_hosts();
+            }
         }
         self.settings_pane_asked = shown;
     }
