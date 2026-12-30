@@ -32,10 +32,10 @@ final class ChatR3UITests: XCTestCase {
         XCTAssertLessThan(abs(back.frame.midY - stack.frame.midY), 1, "the header's controls share a line")
         // The title's label holds the name and `space · session · machine`.
         let title = String(header.label.split(separator: ",").first ?? "")
-        XCTAssertFalse(title.isEmpty, "the pill names the session: \(header.label)")
+        XCTAssertEqual(title, "Fix the parser", "the header names the pane: \(header.label)")
         XCTAssertTrue(header.label.contains(" · "), "the second line is space, session and machine: \(header.label)")
 
-        // Idle and empty (§4.6): the placeholder names the session, and the action button is Voice.
+        // Idle and empty (§4.6): the placeholder names the pane, and the action button is Voice.
         let field = app.textViews.firstMatch
         XCTAssertTrue(app.staticTexts["Reply to \(title) or hold to talk"].waitForExistence(timeout: 10), "the idle placeholder")
         let voice = app.buttons["voice mode"], send = app.buttons["composer send"], stop = app.buttons["composer stop"]

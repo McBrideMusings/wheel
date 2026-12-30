@@ -100,7 +100,7 @@ struct AgentPane: View {
             }
             Composer(
                 placeholder: chat.isBusy ? "Queue for after this turn…"
-                    : "Reply to \(AgentInfo.title(of: agent)) or hold to talk",
+                    : "Reply to \(model.paneTitle(pane)) or hold to talk",
                 draft: $chat.draft,
                 error: chat.error,
                 enabled: model.isConnected,

@@ -1696,7 +1696,7 @@ final class PhoneModel {
         voicePane = pane
         let space = spaces.first { $0.allPanes.contains { $0.id == pane } }?.name
         voice.open(agent: chat.name,
-                   title: AgentInfo.title(of: chat.name),
+                   title: paneTitle(pane),
                    subtitle: [space, harness].compactMap { $0 }.joined(separator: " · "),
                    heard: Voice.shared.said?.id ?? 0,
                    streamed: VoiceSession.streams(by: serverOffer.ops),
@@ -2555,8 +2555,6 @@ final class PhoneModel {
     /// The name `pane`'s page header draws, which its Pane info sheet repeats.
     func headerTitle(_ pane: String) -> String {
         switch kind(ofPane: pane) {
-        case let .agent(agent, _, _)? where mirror(pane) == nil:
-            return AgentInfo.title(of: agent)
         case .browser? where pluginPanes[pane] == nil && webPanes[pane] == nil:
             if let name = mirror(pane)?.title ?? activeSpace?.paneNames[pane] { return name }
             let site = browsers[mirror(pane)?.source ?? pane]?.site ?? ""
