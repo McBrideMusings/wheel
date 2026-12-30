@@ -117,6 +117,7 @@ logship = dict(LogShipEndpoint=logship_endpoint.strip()) if logship_endpoint and
     NSHighResolutionCapable=True,
     NSMicrophoneUsageDescription='Wheel turns what you say into the text of a message, on this Mac. Your voice never leaves it.',
     # A browser pane opens whatever address it is given, plain http on a Tailscale or LAN host included.
+    NSLocalNetworkUsageDescription='Wheel looks for other machines running Wheel on your network.', NSBonjourServices=['_wheel._tcp'],
     NSAppTransportSecurity=dict(NSAllowsArbitraryLoadsInWebContent=True), **logship)))
 subprocess.run(['bash', str(client / 'tools/embed-wheeld.sh')], check=True, env=dict(os.environ,
     CONFIGURATION=spec['configuration'], CONTENTS=str(contents), SIGN_IDENTITY=identity))

@@ -134,8 +134,8 @@ state_is 's["settings"]["open"]' && pass "sidebar: the gear opens Settings" || f
 post "/settings?action=close" > /dev/null 2>&1
 state_is 'not s["settings"]["open"]' || fail "sidebar: Settings would not close"
 post "/sidebarpress?id=add-host" > /dev/null
-state_is '(s["window_info"]["name_edit"] or {}).get("target") == "server"' && pass "sidebar: Add Remote Host opens its panel" || fail "sidebar: the panel: $(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["window_info"]["name_edit"])' "$T/state.json")"
-post "/rename?kind=server&action=cancel" > /dev/null
+state_is 's["settings"]["open"] and s["settings"]["tab"] == "connections"' && pass "sidebar: Add Remote Host opens Connections" || fail "sidebar: Add Remote Host did not open Settings"
+post "/settings?action=close" > /dev/null 2>&1
 post "/sidebar?open=false&quiet=1" > /dev/null
 
 # badge: the agent asks for a permission. `agent send` waits for the turn, which waits on the answer.

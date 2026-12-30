@@ -79,6 +79,7 @@ mod title;
 mod toasts;
 mod tray;
 pub mod terminal;
+mod add_host;
 mod windows;
 mod zoom;
 pub use windows::{NameEdit, NameTarget};
@@ -780,6 +781,8 @@ pub struct Client {
     space_for_new_session: Option<(u64, String)>,
     /// A name field being edited: this window's in the title row, or a session's in its card.
     pub name_edit: Option<NameEdit>,
+    pub add_host: add_host::AddHost,
+    add_host_wanted: bool,
     /// A space `wheel window space-move` put in this window's session, shown once the layout holds it, and when (unix ms).
     pending_show: Option<(String, u64)>,
     /// A pane a chip named on another wheeld: given the keyboard once that wheeld shows its space.
@@ -843,7 +846,7 @@ impl Client {
             quarantine: crate::crash_guard::launch_quarantine(), launch_stamp: Self::executable_stamp(), client_checked_at: None, toast_log: vec![], blank_logged: HashMap::new(), toasts_all: false, procs: crate::procs::Procs::default(),
             server_offer: None, server_source_logged: None, server_started: None,
             sidebar_resizing: false, sidebar_more: false, sidebar_warm: false, space_drag: None, space_drag_world: None, space_hover_changed: false, space_press: None, session_press: None, session_drag: None, pane_drag: None, pane_out: Default::default(), pane_press: None, rename: None, space_menu: None, pane_menu: None, menu_sub: None, message_menu: None, link_menu: None, speech: Default::default(), voice: None, conversations: Default::default(), conversations_scroll: ScrollHandle::new(), pane_info: None, pane_images: Default::default(), pane_feeds: Default::default(), bookmarks: HashMap::new(), bookmark_reqs: HashMap::new(), bookmarks_asked: HashMap::new(), pending_focus: None, split_reqs: HashSet::new(), duplicates: HashMap::new(), hover: None, preview: None, preview_leave: None, space_for_new_session: None,
-            name_edit: None, pending_show: None, pending_pane: None, pump: None, term_pump: None,
+            name_edit: None, add_host: Default::default(), add_host_wanted: false, pending_show: None, pending_pane: None, pump: None, term_pump: None,
         }
     }
     /// Put the app's own font on gpui-component's theme, which every window's root draws from.
@@ -3993,14 +3996,12 @@ stages.mark("chrome");
         }
         self.sync_settings_window(cx);
         self.sync_settings_pane();
+        self.start_looking(cx);
         if let Some(c) = &self.confirmation {
             let marks = c.rows.iter().map(|(pane, _)| self.spaces.shown_pane(pane).map(|l| self.pane_tile(crate::header::tile(&l), 14., 4., 8., cx))).collect();
             root = root.child(commands::confirmation_overlay(c, marks, w, h, Client::answer_confirmation, cx));
         }
         if let Some(card) = self.session_name_overlay(w, h, cx) {
-            root = root.child(card);
-        }
-        if let Some(card) = self.add_server_overlay(w, h, cx) {
             root = root.child(card);
         }
         if self.pairing.open {

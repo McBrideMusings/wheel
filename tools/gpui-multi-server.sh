@@ -247,7 +247,7 @@ debug POST "/title?window=$W1&id=settings" > /dev/null
 [ -n "${SHOTS:-}" ] && debug POST "/window/snapshot?window=$W1&path=$SHOTS/settings-two-servers.png" > /dev/null
 debug POST "/title?window=$W1&id=settings" > /dev/null
 debug POST "/rename?window=$W1&kind=server&action=begin" > /dev/null
-[ "$(debug GET "/state?window=$W1" | field "d['window_info']['name_edit']['target']")" = server ] && pass "Add Remote Host… opens its card" || fail "Add Remote Host card: $(debug GET "/state?window=$W1" | field "d['window_info']['name_edit']")"
+[ "$(debug GET "/state?window=$W1" | field "d['settings']['open'] and d['settings']['tab'] == 'connections'")" = True ] && pass "Add Remote Host… opens Settings on Connections" || fail "Add Remote Host: $(debug GET "/state?window=$W1" | field "d['settings']")"
 [ -n "${SHOTS:-}" ] && debug POST "/window/snapshot?window=$W1&path=$SHOTS/add-server.png" > /dev/null
 debug POST "/rename?window=$W1&kind=server&action=cancel" > /dev/null
 
@@ -476,20 +476,22 @@ unset WHEEL_SSH_REMOTE_WHEEL
 WP=$(debug GET /state | field "d['window']")
 enc() { python3 -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.argv[1], safe=""))' "$1"; }
 # panel <name>: commit <name> in the panel; prints its state afterwards (None once it closed).
-panel() { debug POST "/rename?window=$WP&kind=server&action=commit&name=$(enc "$1")" > /dev/null; debug GET "/state?window=$WP" | field "d['window_info']['name_edit']"; }
-edit_field() { debug GET "/state?window=$WP" | field "(d['window_info']['name_edit'] or {}).get('$1')"; }
+panel() { debug POST "/rename?window=$WP&kind=server&action=commit&name=$(enc "$1")" > /dev/null; debug GET "/state?window=$WP" | field "d['window_info']['add_host']"; }
+edit_field() { debug GET "/state?window=$WP" | field "d['window_info']['add_host'].get('$1')"; }
+# idle: the field is empty and waits on nothing, as after a host was added.
+idle() { [ "$(edit_field draft)$(edit_field busy)$(edit_field error)$(edit_field code_for)" = FalseNoneNone ]; }
 debug POST "/rename?window=$WP&kind=server&action=begin" > /dev/null
 panel "box" > /dev/null
 [ "$(edit_field error)" = "Type an ssh:// login or https:// address" ] && pass "the panel refuses a bare name" || fail "bare name: $(edit_field error)"
 panel "ssh://127.0.0.1" > /dev/null
 [ "$(edit_field error)" = "Add the login: ssh://you@127.0.0.1" ] && pass "the panel asks for the login an ssh:// address lacks" || fail "ssh with no login: $(edit_field error)"
 panel "https://localhost:$BR" > /dev/null
-[ "$(edit_field code_for)" = "https://localhost:$BR" ] && [ "$(edit_field draft)" = "" ] && pass "an https:// address asks for a code" || fail "https step: $(debug GET "/state?window=$WP" | field "d['window_info']['name_edit']")"
+[ "$(edit_field code_for)" = "https://localhost:$BR" ] && [ "$(edit_field draft)" = "" ] && pass "an https:// address asks for a code" || fail "https step: $(debug GET "/state?window=$WP" | field "d['window_info']['add_host']")"
 panel "" > /dev/null
 [ "$(edit_field error)" = "Paste the pairing code first" ] && pass "an empty code is refused" || fail "empty code: $(edit_field error)"
 panel "$(on "$T/b" "$BL" remote pair --address 127.0.0.1)" > /dev/null
-for _ in $(seq 1 50); do [ "$(debug GET "/state?window=$WP" | field "d['window_info']['name_edit']")" = None ] && break; sleep 0.2; done
-[ "$(debug GET "/state?window=$WP" | field "d['window_info']['name_edit']")" = None ] && [ "$(field "[a['url'] for s in d if s['id'] == '$B_ID' for a in s['addresses']]" < "$T/servers.json")" = "['wss://localhost:$BR/ws']" ] && pass "a code naming 127.0.0.1 pairs B at the typed name localhost" || fail "https pairing: $(edit_field error) $(cat "$T/servers.json")"
+for _ in $(seq 1 50); do idle && break; sleep 0.2; done
+idle && [ "$(field "[a['url'] for s in d if s['id'] == '$B_ID' for a in s['addresses']]" < "$T/servers.json")" = "['wss://localhost:$BR/ws']" ] && pass "a code naming 127.0.0.1 pairs B at the typed name localhost" || fail "https pairing: $(edit_field error) $(cat "$T/servers.json")"
 debug POST "/rename?window=$WP&kind=server&action=begin" > /dev/null
 panel "https://LOCALHOST" > /dev/null
 echo "$(edit_field error)" | grep -q "already has this address" && pass "an https:// address already saved is refused" || fail "https already saved: $(edit_field error) $(edit_field code_for)"
@@ -500,7 +502,7 @@ debug POST "/rename?window=$WP&kind=server&action=begin" > /dev/null
 panel "ssh://me@192.0.2.1" > /dev/null
 debug POST "/rename?window=$WP&kind=server&action=cancel" > /dev/null
 debug POST "/rename?window=$WP&kind=server&action=begin" > /dev/null
-moved_on() { debug GET "/state?window=$WP" | grep -q "ended after the panel moved on"; }
+moved_on() { debug GET "/state?window=$WP" | grep -q "ended after the field moved on"; }
 for _ in $(seq 1 100); do moved_on && break; sleep 0.2; done
 moved_on && [ "$(edit_field error)" = None ] && [ "$(edit_field busy)" = False ] && pass "a cancelled attempt's result leaves the reopened panel alone" || fail "stale attempt: error $(edit_field error), busy $(edit_field busy)"
 debug POST "/rename?window=$WP&kind=server&action=cancel" > /dev/null
@@ -508,8 +510,8 @@ if ssh -o BatchMode=yes -o ConnectTimeout=5 127.0.0.1 true > /dev/null 2>&1; the
   LOGIN="ssh://$(id -un)@127.0.0.1"
   debug POST "/rename?window=$WP&kind=server&action=begin" > /dev/null
   [ "$(panel "$LOGIN" | grep -c "'busy': True")" = 1 ] && pass "an ssh:// login reads Connecting… while ssh runs" || fail "ssh login was not busy: $(edit_field error)"
-  for _ in $(seq 1 75); do [ "$(debug GET "/state?window=$WP" | field "d['window_info']['name_edit']")" = None ] && break; sleep 0.2; done
-  [ "$(debug GET "/state?window=$WP" | field "d['window_info']['name_edit']")" = None ] && [ "$(field "[a['url'] for s in d if s['id'] == '$B_ID' for a in s['addresses']]" < "$T/servers.json" | grep -c "$LOGIN")" = 1 ] && pass "an ssh:// login adds its address to B" || fail "ssh add: $(edit_field error) $(cat "$T/servers.json")"
+  for _ in $(seq 1 75); do idle && break; sleep 0.2; done
+  idle && [ "$(field "[a['url'] for s in d if s['id'] == '$B_ID' for a in s['addresses']]" < "$T/servers.json" | grep -c "$LOGIN")" = 1 ] && pass "an ssh:// login adds its address to B" || fail "ssh add: $(edit_field error) $(cat "$T/servers.json")"
   debug POST "/rename?window=$WP&kind=server&action=begin" > /dev/null
   panel "$LOGIN" > /dev/null
   echo "$(edit_field error)" | grep -q "already has this address" && pass "an address already saved is refused" || fail "already saved: $(edit_field error)"

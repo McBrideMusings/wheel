@@ -39,6 +39,8 @@ pub enum SettingsEdit {
     Filter,
     /// The list filter of a new pane shortcut's slot.
     Shortcut(usize),
+    /// The Connections page's address or pairing code field.
+    HostAddress,
 }
 
 pub(super) const PANEL: u32 = crate::racks::SURFACE_SHEET;
@@ -93,6 +95,10 @@ impl Client {
         self.settings_open = true;
         if self.settings.tab == Tab::Speech {
             crate::speech::send(crate::speech::Cmd::VoicesList);
+        }
+        if self.settings.tab == Tab::Connections {
+            self.look_for_hosts();
+            self.settings_edit = Some(SettingsEdit::HostAddress);
         }
         self.settings.project = self.space_id.clone().or_else(|| self.spaces.first().map(|s| s.id.clone()));
         self.ask_settings();
@@ -195,6 +201,10 @@ impl Client {
             }
             Tab::General => self.ask_settings_status(),
             Tab::Speech => crate::speech::send(crate::speech::Cmd::VoicesList),
+            Tab::Connections => {
+                self.look_for_hosts();
+                self.settings_edit = Some(SettingsEdit::HostAddress);
+            }
             _ => {}
         }
     }
@@ -989,6 +999,13 @@ impl Client {
             Some(SettingsEdit::Shortcut(slot)) => match key {
                 "escape" => self.settings_edit = None,
                 "enter" => self.choose_first_shortcut(slot),
+                _ => {}
+            },
+            Some(SettingsEdit::HostAddress) => match key {
+                // Esc clears the field; on an empty one it closes the window.
+                "escape" if self.add_host.is_empty() => self.close_settings(),
+                "escape" => self.cancel_add_host(),
+                "enter" => self.commit_add_host(),
                 _ => {}
             },
             Some(SettingsEdit::Search(_)) => {
@@ -2398,7 +2415,8 @@ impl Client {
         }
         div().flex().flex_col().gap_3()
             .child(rows)
-            .child(div().flex().child(button("Add Remote Host…", click(cx, |this| this.begin_add_server()))))
+            .child(self.found_hosts(cx))
+            .child(self.add_host_field(cx))
     }
 
     /// One server: its mark, name and address, its state in words, and icon buttons to reconnect,

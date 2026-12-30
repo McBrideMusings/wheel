@@ -59,6 +59,11 @@ fn bundled(exe: &std::path::Path) -> bool {
     macos.and_then(|p| p.file_name()) == Some("MacOS".as_ref()) && contents.and_then(|p| p.file_name()) == Some("Contents".as_ref()) && app.and_then(|p| p.extension()) == Some("app".as_ref())
 }
 
+/// Whether `HOME` is the account's own; a check runs under a scratch one.
+pub fn own_home() -> bool {
+    matches!(place().store, Store::Keychain) || place().dir.ends_with("unbundled")
+}
+
 fn place() -> Place {
     let home = std::env::var_os("HOME").map(PathBuf::from);
     let bundled = match std::env::current_exe() {
@@ -488,7 +493,7 @@ fn same_place(address: &Address, route: Route, url: &str) -> bool {
     }
 }
 
-/// What the Add Remote Host panel read from what was typed.
+/// What the Add Remote Host field read from what was typed.
 #[derive(Debug, PartialEq)]
 pub enum Typed {
     /// An `ssh://user@host[:port]` login: added once its far end reports its wheeld.
@@ -499,7 +504,7 @@ pub enum Typed {
     Tailnet(String),
 }
 
-/// Read an address typed into the Add Remote Host panel, or say what is wrong with it; `list` is
+/// Read an address typed into the Add Remote Host field, or say what is wrong with it; `list` is
 /// the hosts already saved, none of which may hold it.
 pub fn typed(list: &[Server], text: &str) -> std::result::Result<Typed, String> {
     let url = text.trim();

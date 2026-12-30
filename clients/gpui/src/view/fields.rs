@@ -26,11 +26,12 @@ pub enum FieldId {
     SettingValue(SettingField),
     PresetName(Topic),
     ShortcutFilter,
+    HostAddress,
 }
 
 impl FieldId {
     pub(super) fn is_settings(&self) -> bool {
-        matches!(self, Self::SettingsFilter | Self::SettingsSearch(_) | Self::SettingValue(_) | Self::PresetName(_) | Self::ShortcutFilter)
+        matches!(self, Self::SettingsFilter | Self::SettingsSearch(_) | Self::SettingValue(_) | Self::PresetName(_) | Self::ShortcutFilter | Self::HostAddress)
     }
 }
 
@@ -65,8 +66,6 @@ impl Client {
         let mut open = Vec::new();
         if let Some(edit) = &self.name_edit {
             let placeholder = match edit.target {
-                super::NameTarget::Server { code_for: Some(_), .. } => "Pairing code".to_owned(),
-                super::NameTarget::Server { .. } => "ssh://me@host, https://host".to_owned(),
                 _ => self.space().map(|s| s.name.clone()).unwrap_or_else(|| "Window name".into()),
             };
             open.push((FieldId::WindowName, edit.draft.clone(), placeholder));
@@ -112,9 +111,19 @@ impl Client {
             Some(SettingsEdit::Search(t)) => open.push((FieldId::SettingsSearch(*t), self.settings.page(*t).query.clone(), "Search section".into())),
             Some(SettingsEdit::PresetName(t)) => open.push((FieldId::PresetName(*t), self.preset_name.clone(), "New preset name".into())),
             Some(SettingsEdit::Shortcut(_)) => open.push((FieldId::ShortcutFilter, self.shortcut_query.clone(), crate::pane_picker::PLACEHOLDER.into())),
-            Some(SettingsEdit::Filter) | None => {}
+            Some(SettingsEdit::Filter | SettingsEdit::HostAddress) | None => {}
         }
-        open.push((FieldId::SettingsFilter, self.settings_query.clone(), "Search Settings".into()));
+        let host = (self.settings.tab == crate::settings::Tab::Connections && self.settings_query.is_empty())
+            .then(|| (FieldId::HostAddress, self.add_host.draft.clone(), self.add_host_placeholder().to_owned()));
+        let search = (FieldId::SettingsFilter, self.settings_query.clone(), "Search Settings".to_owned());
+        // The first field takes the keyboard: the search's while it is being typed in.
+        if self.settings_edit == Some(SettingsEdit::Filter) {
+            open.push(search);
+            open.extend(host);
+        } else {
+            open.extend(host);
+            open.push(search);
+        }
         open
     }
 
@@ -165,6 +174,7 @@ impl Client {
             FieldId::SettingsSearch(topic) => self.settings.page_mut(*topic).query = text,
             FieldId::PresetName(_) => self.preset_name = text,
             FieldId::ShortcutFilter => self.shortcut_query = text,
+            FieldId::HostAddress => self.add_host.draft = text.replace(['\n', '\r'], ""),
             FieldId::SettingValue(field) => {
                 self.settings.type_text(field, &text);
                 self.ask_homes(field);

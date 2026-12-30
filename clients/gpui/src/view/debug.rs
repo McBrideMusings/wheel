@@ -883,13 +883,26 @@ impl Client {
                 }
                 None
             }
+            // The Connections page's field: begin opens it, `name=` is the address then the pairing
+            // code, commit and cancel are Return and Esc.
+            "/rename" if q("kind").as_deref() == Some("server") => {
+                match q("action").as_deref() {
+                    Some("begin") => self.begin_add_server(),
+                    Some("commit") => {
+                        if let Some(name) = q("name") {
+                            self.add_host.draft = name;
+                        }
+                        self.commit_add_host();
+                    }
+                    Some("cancel") => self.cancel_add_host(),
+                    _ => return refuse(BAD, "action is begin, commit or cancel"),
+                }
+                None
+            }
             // The window's name field (`kind=window`) and the Rename Session card (`kind=session&id=`):
             // begin, commit with `name=`, or cancel, as Return and Esc do.
-            "/rename" if matches!(q("kind").as_deref(), Some("window" | "session" | "server")) => {
+            "/rename" if matches!(q("kind").as_deref(), Some("window" | "session")) => {
                 let target = match q("kind").as_deref() {
-                    // The Add Remote Host panel; commit's `name=` is the address, then the
-                    // pairing code when an https:// address asks for one.
-                    Some("server") => NameTarget::Server { attempt: None, error: None, code_for: None },
                     Some("session") => {
                         let Some(id) = q("id").filter(|id| self.sessions.iter().any(|s| &s.id == id)) else { return refuse(MISSING, "id= names no session") };
                         NameTarget::Session(id)
@@ -899,7 +912,6 @@ impl Client {
                 let begin = |this: &mut Self| match &target {
                     NameTarget::Window => this.begin_window_rename(),
                     NameTarget::Session(id) => this.begin_session_rename(id),
-                    NameTarget::Server { .. } => this.begin_add_server(),
                 };
                 match q("action").as_deref() {
                     Some("begin") => begin(self),
