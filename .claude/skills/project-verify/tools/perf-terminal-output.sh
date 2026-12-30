@@ -25,7 +25,7 @@ app_post "/window/size?w=1400&h=900" >/dev/null
 app_post "/focus?space=$S&quiet=1" >/dev/null
 sleep 8
 app_post "/metrics?action=start" >/dev/null; sleep "$SECS"; R="$(app_post "/metrics?action=stop")"
-FRAMES="$(jq -r .frames <<<"$R")"; DRAWS="$(jq -r --arg p "$A" '.bodies[$p] // 0' <<<"$R")"
+FRAMES="$(jq -r .frames <<<"$R")"; DRAWS="$(jq -r --arg p "$A" '[.bodies[$p], .conversations[$p] | . // 0] | max' <<<"$R")"
 echo "perf terminal output: $FRAMES frames in $SECS s, the agent body drew $DRAWS times"
 check "the terminal's output draws frames ($FRAMES)" test "$FRAMES" -gt 20
 check "the agent pane's body draws at most 3 times while the terminal prints ($DRAWS)" test "$DRAWS" -le 3

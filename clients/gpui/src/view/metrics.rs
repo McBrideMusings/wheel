@@ -144,10 +144,6 @@ fn rounded(x: f64) -> f64 {
 }
 
 impl Metrics {
-    pub fn recording(&self) -> bool {
-        self.recording
-    }
-
     pub fn start(&mut self, bodies: HashMap<String, u64>, resizes: HashMap<String, usize>) {
         let minute = std::mem::take(&mut self.minute);
         *self = Metrics { minute, recording: true, started: Some(Instant::now()), cpu_at_start: thread_cpu_ms(), bodies_at_start: bodies, resizes_at_start: resizes, ..Metrics::default() };
@@ -247,8 +243,10 @@ impl Metrics {
         let at = |p: f64| if sorted.is_empty() { 0. } else { sorted[((sorted.len() as f64 * p) as usize).min(sorted.len() - 1)] };
         let mean = if sorted.is_empty() { 0. } else { sorted.iter().sum::<f64>() / sorted.len() as f64 };
         let bodies_now = self.bodies_at_stop.as_ref().unwrap_or(bodies);
-        let drew: HashMap<&String, u64> =
-            bodies_now.iter().map(|(p, n)| (p, n - self.bodies_at_start.get(p).copied().unwrap_or(0).min(*n))).filter(|(_, n)| *n > 0).collect();
+        let drew = bodies_now.iter().map(|(scope, n)| (scope, n - self.bodies_at_start.get(scope).copied().unwrap_or(0).min(*n))).filter(|(_, n)| *n > 0);
+        // A chat is drawn in two halves: `bodies` counts its foot, `conversations` the other.
+        let (drew, conversations): (HashMap<&String, u64>, HashMap<&String, u64>) = drew.partition(|(scope, _)| super::body::scope_pane(scope) == *scope);
+        let conversations: HashMap<&str, u64> = conversations.into_iter().map(|(scope, n)| (super::body::scope_pane(scope), n)).collect();
         let resizes_now = self.resizes_at_stop.as_ref().unwrap_or(resizes);
         let mut by_pane: HashMap<String, usize> = HashMap::new();
         for (term, n) in resizes_now {
@@ -273,6 +271,7 @@ impl Metrics {
             "switches": self.switches.iter().map(|ms| serde_json::json!({"press_to_frame_ms": ms})).collect::<Vec<_>>(),
             "main_cpu_ms": rounded((cpu - self.cpu_at_start).max(0.)),
             "bodies": drew,
+            "conversations": conversations,
             "bodies_total": drew.values().sum::<u64>(),
             "term_resizes": by_pane.values().sum::<usize>(),
             "term_resizes_by_pane": by_pane,
@@ -305,13 +304,14 @@ mod tests {
         let began = Instant::now();
         m.painted(began, 0., 0., "", Some("s1"), &[]);
         m.painted(began, 0., 0., "", Some("s2"), &[]);
-        m.stop(HashMap::from([("p1".to_owned(), 7), ("p2".to_owned(), 2), ("p3".to_owned(), 1)]), HashMap::from([("t1".to_owned(), 4), ("t2".to_owned(), 1)]));
+        m.stop(HashMap::from([("p1".to_owned(), 7), ("p2".to_owned(), 2), ("p3".to_owned(), 1), ("p3/column".to_owned(), 4)]), HashMap::from([("t1".to_owned(), 4), ("t2".to_owned(), 1)]));
         // Counted after stop: the report reads the counts stop took.
         let later = HashMap::from([("p1".to_owned(), 99)]);
         let r = m.report(&later, &HashMap::new(), &HashMap::from([("t1".to_owned(), "p9".to_owned())]));
         assert_eq!(r["frames"], 2);
         assert_eq!(r["bodies"], serde_json::json!({"p1": 2, "p3": 1}));
         assert_eq!(r["bodies_total"], 3);
+        assert_eq!(r["conversations"], serde_json::json!({"p3": 4}));
         assert_eq!(r["term_resizes"], 2);
         assert_eq!(r["term_resizes_by_pane"], serde_json::json!({"p9": 1, "t2": 1}));
         assert_eq!(r["switches"].as_array().unwrap().len(), 1);

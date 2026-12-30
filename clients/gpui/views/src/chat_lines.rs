@@ -170,7 +170,7 @@ impl LineCtx<'_> {
         let mut line = self.disclosure(ix, key_tool(row.id as i64)).h(rems(TOOL_ROW / 16.)).flex().gap(px(10.)).items_center().text_size(rems(0.875)).text_color(rgb(racks::TEXT_SECONDARY))
             .child(div().w(px(18.)).flex_none().flex().justify_center().font_family("Menlo").text_size(rems(0.75)).child(info.glyph))
             // One line, cut with … at the pane's edge, as ToolViews.swift limits it; the figures after it keep their room.
-            .child(div().min_w_0().truncate().child(texts.inline("tool", &(self.linked)(&info.label), racks::TEXT_SECONDARY)));
+            .child(div().min_w_0().truncate().child(texts.linked("tool", &info.label, racks::TEXT_SECONDARY, &self.linked)));
         if let (Some(a), Some(r)) = (info.added, info.removed) {
             line = line.child(counts_el(a as u32, r as u32));
         }
@@ -190,7 +190,7 @@ impl LineCtx<'_> {
             line = line.child(div().text_xs().text_color(rgb(racks::TEXT_TERTIARY)).child(wheel_gpui_core::running::mark_text(task, now)));
         }
         let line = line.child(chevron(open));
-        let el = if open { div().flex().flex_col().child(line).child(self.tool_detail(detail.as_deref().unwrap_or(title), row.chat_row())) } else { div().child(line) };
+        let el = if open { div().child(line).child(self.tool_detail(detail.as_deref().unwrap_or(title), row.chat_row())) } else { div().child(line) };
         match (&self.edit, ToolRow::diff_paths(content).first()) {
             (Some(edit), Some(path)) => edit(ix, path.as_str(), el),
             _ => el,
@@ -233,10 +233,10 @@ impl LineCtx<'_> {
             .child(div().w(px(18.)).flex_none().flex().justify_center().font_family("Menlo").text_size(rems(0.75)).child("\u{25CC}"))
             .child(div().min_w_0().truncate().child(words))
             .child(chevron(open || streaming));
-        let mut el = div().flex().flex_col().child(line);
+        let mut el = div().child(line);
         if open || streaming {
             let shown = if open || !row.open { text.clone() } else { tail(text) };
-            el = el.child(div().pl(px(28.)).text_color(rgb(racks::TEXT_TERTIARY)).child(texts.inline("thought", &(self.linked)(&shown), racks::TEXT_TERTIARY)));
+            el = el.child(div().pl(px(28.)).text_color(rgb(racks::TEXT_TERTIARY)).child(texts.linked("thought", &shown, racks::TEXT_TERTIARY, &self.linked)));
         }
         el
     }
@@ -272,7 +272,7 @@ impl LineCtx<'_> {
         if !open {
             return div().child(head);
         }
-        let mut body = div().pl(px(20.)).flex().flex_col();
+        let mut body = div().pl(px(20.));
         for entry in wheel_chat::words::work_entries(rows.clone()) {
             if entry.kind.is_none() {
                 body = body.child(self.sub_row(t, item.rows[entry.rows[0] as usize] as usize, texts));
@@ -281,7 +281,7 @@ impl LineCtx<'_> {
             let calls: Vec<usize> = entry.rows.iter().map(|&r| item.rows[r as usize] as usize).collect();
             body = body.child(self.fold_el(t, ix, &calls, &entry.words, texts));
         }
-        div().flex().flex_col().child(head).child(body)
+        div().child(head).child(body)
     }
 
     /// A call or thought inside an opened line.
@@ -312,11 +312,11 @@ impl LineCtx<'_> {
         if !open {
             return div().child(head);
         }
-        let mut body = div().pl(px(20.)).flex().flex_col();
+        let mut body = div().pl(px(20.));
         for &i in calls {
             body = body.child(self.tool_line(t, i, texts));
         }
-        div().flex().flex_col().child(head).child(body)
+        div().child(head).child(body)
     }
 
     /// The card that ends a turn which edited files: how many, the lines added and removed, and a

@@ -13,6 +13,7 @@ pub use card_rows::PAGE_H as CARD_PAGE_H;
 mod closing;
 mod commands;
 mod composer;
+use body::Part;
 use composer::{ComposerKey, ComposerKeys};
 mod mention;
 #[cfg(test)]
@@ -24,7 +25,6 @@ mod chat_lines;
 mod conversations;
 mod debug;
 mod diagrams;
-mod earlier;
 mod fields;
 mod files;
 mod holes;
@@ -378,9 +378,9 @@ pub struct Client {
     pub transcripts: HashMap<String, Transcript>,
     /// Each agent's transcript column, a list that lays out only the rows in view.
     columns: HashMap<String, Column>,
-    /// The texts of every transcript row drawn since it last changed, by (agent, row), block by
-    /// block: a copy reads the selection from here, rows scrolled out of view included.
-    row_texts: RefCell<HashMap<String, BTreeMap<usize, Vec<String>>>>,
+    /// What each transcript row was drawn from, by (agent, row), until the row changes:
+    /// a copy reads the selection's texts from here, rows scrolled out of view included.
+    kept_rows: RefCell<HashMap<String, BTreeMap<usize, KeptRow>>>,
     /// Frames this client has rendered.
     pub frames: u64,
     /// `follow_focus` is watching this client.
@@ -467,8 +467,6 @@ pub struct Client {
     /// Per agent, which work lines, tool calls, thoughts and edits cards the person opened
     /// (`chat_lines::key_*`).
     pub chat_open: HashMap<String, HashSet<String>>,
-    /// Each reply row's blocks with their links, made again only when its text or what its links show changed.
-    parsed: Parsed,
     /// Syntax colours by (language, code), kept across frames while a block streams in.
     highlights: Highlights,
     wraps: wheel_views::chat::Wraps,
@@ -723,10 +721,6 @@ pub struct Client {
     pub toasts_all: bool,
     /// The process card and the lists behind it.
     pub procs: crate::procs::Procs,
-    /// Each agent's earlier conversations, drawn dimmed above its transcript (`view/earlier.rs`).
-    pub earlier: HashMap<String, crate::earlier::Earlier>,
-    /// The agent and conversation each `agent_conversation_history` sent reads.
-    pub history_reqs: HashMap<u64, (String, String)>,
     /// What the connected wheeld offers (its ops and levels), from its last `status`; None before
     /// it answered. A feature that sends an op asks `server_has` first (ADR-0050).
     pub server_offer: Option<wheel_proto::Offer>,
@@ -794,7 +788,6 @@ pub struct Client {
 pub use wheel_plugin_view::{Control, recorded};
 
 /// Reply blocks by (agent, row id), with the text, link generation, streaming and composer ticks they were made with.
-type Parsed = RefCell<HashMap<(String, usize), (String, (u64, u64), bool, Rc<Vec<Block>>, String)>>;
 /// Syntax colours by (language, code); none for a language `syntect` does not know.
 pub use wheel_views::chat::{Drawn, Highlights, Pos, Selection};
 
@@ -837,8 +830,8 @@ impl Client {
         Self {
             win: WindowState::default(), parked: false, page_marks: Default::default(), switching_to: None, resets: 0, attaches: 0, native, hidden, window_id, sessions: vec![], session_id: prefer_session, reported: None, focused_space: None, space_focus: HashMap::new(), out, endpoint, spaces: Spaces::default(), space_id: prefer_space, overrides: HashMap::new(), zoomed: HashMap::new(), pending_zoom: None, motion: None, motion_hold: None, grid_drawn: HashMap::new(), ring: Default::default(), drawn_now: HashSet::new(), last_sizes: HashMap::new(), solo: None, terms: Default::default(), reduce_motion: false, unzoomed: None, zoom_fade: false, drag: None,
             popped_frames, card_drag: None, toast_frames: Rc::default(), popovers: Rc::default(), card_frames: vec![], toast_motion: crate::toast_motion::Stack::new(crate::motion::duration().as_millis() as u64), toast_widths: Rc::default(), toast_clock: None, tray_store: crate::tray::Store::shared((!hidden).then(crate::tray::Store::default_file)), header_layout: crate::pane_header::Store::shared((!hidden).then(crate::pane_header::Store::default_file)), tray_open: None, tray_drag: None, tray_move: None,
-            native_panes: vec![], awaiting_layout: true, opened: HashMap::new(), web_warmed: false, placed: HashMap::new(), pages: HashMap::new(), transcripts: HashMap::new(), columns: HashMap::new(), row_texts: RefCell::default(), frames: 0, follows_focus: false, attached: HashSet::new(), focus: Focus::default(), key_down: None, drafts: HashMap::new(), keys: Default::default(), pickers: HashMap::new(), pane_chips: Default::default(), link_chips: Default::default(), link_icons: HashMap::new(), attachments: HashMap::new(), file_drag: None, editing: HashMap::new(), sending_now: HashSet::new(), agent_reqs: HashMap::new(), composer_errors: HashMap::new(), spoken_reqs: HashMap::new(), unsent: HashMap::new(), inputs: HashMap::new(), fields: HashMap::new(), stale_inputs: HashSet::new(), handle, link: Link::Connecting,
-            drawn: Rc::default(), pictures: Rc::default(), selection: None, text_pane: None, pending_down: None, pending_move: None, pending_up: false, links: links::LinkState::default(), chat_types: HashMap::default(), interface_type: None, chat_layouts: HashMap::default(), chat_open: HashMap::default(), highlights: RefCell::default(), wraps: Default::default(), images: images::ImageState::default(), files: files::FilesState::default(), diagrams: diagrams::Diagrams::default(), charts: charts::Charts::default(), parsed: RefCell::default(),
+            native_panes: vec![], awaiting_layout: true, opened: HashMap::new(), web_warmed: false, placed: HashMap::new(), pages: HashMap::new(), transcripts: HashMap::new(), columns: HashMap::new(), kept_rows: RefCell::default(), frames: 0, follows_focus: false, attached: HashSet::new(), focus: Focus::default(), key_down: None, drafts: HashMap::new(), keys: Default::default(), pickers: HashMap::new(), pane_chips: Default::default(), link_chips: Default::default(), link_icons: HashMap::new(), attachments: HashMap::new(), file_drag: None, editing: HashMap::new(), sending_now: HashSet::new(), agent_reqs: HashMap::new(), composer_errors: HashMap::new(), spoken_reqs: HashMap::new(), unsent: HashMap::new(), inputs: HashMap::new(), fields: HashMap::new(), stale_inputs: HashSet::new(), handle, link: Link::Connecting,
+            drawn: Rc::default(), pictures: Rc::default(), selection: None, text_pane: None, pending_down: None, pending_move: None, pending_up: false, links: links::LinkState::default(), chat_types: HashMap::default(), interface_type: None, chat_layouts: HashMap::default(), chat_open: HashMap::default(), highlights: RefCell::default(), wraps: Default::default(), images: images::ImageState::default(), files: files::FilesState::default(), diagrams: diagrams::Diagrams::default(), charts: charts::Charts::default(),
             status_dots: status::all_ranks(), settings_asked: HashSet::new(), strip_artifacts: HashMap::new(), footer_artifacts: HashMap::new(), footer_items: HashMap::new(), composer_looks: HashMap::new(), composer_placeholders: HashMap::new(), talk_hold: Default::default(), agents: vec![], raw_context: HashSet::new(), menu: None, menu_at: 0, zone_cache: RefCell::default(), controls: Rc::default(), card_slots: Rc::default(), bodies: body::Bodies::default(), sidebar_view: None, frame_view: None, task_clock: None, motion_clock: None, agents_motion: RefCell::default(), agents_moving: Default::default(), agents_ambient: Default::default(), agents_clock: None, note_fades: RefCell::default(), metrics: Rc::default(), card_last: Rc::default(), card_views: HashMap::new(), card_panes: HashSet::new(), card_holders: HashMap::new(), card_open: HashSet::new(), footer_overlay: false, presses: vec![], pane_pickers: HashMap::new(), artifacts: HashMap::new(), artifact_reqs: HashMap::new(), artifact_errors: HashMap::new(), next_req: 100_000,
             browsers: HashMap::new(), plugins: Default::default(), embed_slots: HashMap::new(), plugin_copied: vec![], plugin_revealed: vec![], servers_served: None, plugin_menu: Default::default(), settings_menu: Default::default(), plugin_panels: Default::default(), plugin_inspects: vec![], footer_drawn: HashMap::new(), strip_drawn: None, plugin_packages: HashMap::new(), plugin_reqs: HashMap::new(), plugins_asked: HashMap::new(), plugins_due: None, plugins_timer: false, address_edit: None, open_reqs: HashMap::new(), item_actions: HashMap::new(),
             keymap: Keymap::default(), keybind: String::new(), command_palette: None, palette_scroll: gpui::ScrollHandle::new(), recent_dirs: vec![], palette_artifacts: vec![], folder_target: None, picker_card: None, palette_reqs: commands::PaletteReqs::default(),
@@ -846,7 +839,7 @@ impl Client {
             settings_open: false, settings_pane_asked: None, settings_window: None, settings_present: false, settings_query: String::new(), settings_confirmation: None, settings: crate::settings::Model::default(), settings_reqs: SettingsReqs::default(), presets: vec![], preset_name: String::new(), preset_refusal: None, settings_status_poll: false, settings_edit: None, settings_sliders: HashMap::new(), settings_scroll: ScrollHandle::new(), settings_pane_scroll: ScrollHandle::new(), command_line_result: std::sync::Arc::default(), grant_since_start: None, grant_looked_at: None, grant_look: std::sync::Arc::default(), qr_cache: None, pending_open: None, redraw_due: None, restart: Default::default(), running: Default::default(),
             posted: vec![], toast_sources, title_buttons: HashMap::new(), views: HashMap::new(), view_pins: crate::view_pins::Store::shared((!hidden).then(crate::view_pins::Store::default_file)), shortcuts: wheel_gpui_core::prefs::Store::shared((!hidden).then(wheel_gpui_core::prefs::Store::<pane_picker::Shortcuts>::default_file)), shortcut_query: String::new(), view_badges: HashMap::new(), view_drawn: None, title_asked: HashSet::new(), strips: HashMap::new(), strip_cache: RefCell::default(), title_menu: None, switcher: switcher::State::default(), usage_open: false, usage_refreshing: false,
             session_show_req: None, session_to_show: None, symbols: RefCell::default(), tiles: RefCell::default(), layout_reqs: HashSet::new(), toast_runs: HashMap::new(), perms: vec![], mcp_logos: Default::default(), mcp_width: Default::default(), pairing: crate::pairing::Pairing::default(),
-            quarantine: crate::crash_guard::launch_quarantine(), launch_stamp: Self::executable_stamp(), client_checked_at: None, toast_log: vec![], blank_logged: HashMap::new(), toasts_all: false, procs: crate::procs::Procs::default(), earlier: HashMap::new(), history_reqs: HashMap::new(),
+            quarantine: crate::crash_guard::launch_quarantine(), launch_stamp: Self::executable_stamp(), client_checked_at: None, toast_log: vec![], blank_logged: HashMap::new(), toasts_all: false, procs: crate::procs::Procs::default(),
             server_offer: None, server_source_logged: None, server_started: None,
             sidebar_resizing: false, sidebar_more: false, sidebar_warm: false, space_drag: None, space_drag_world: None, space_hover_changed: false, space_press: None, session_press: None, session_drag: None, pane_drag: None, pane_out: Default::default(), pane_press: None, rename: None, space_menu: None, pane_menu: None, menu_sub: None, message_menu: None, link_menu: None, speech: Default::default(), voice: None, conversations: Default::default(), conversations_scroll: ScrollHandle::new(), pane_info: None, pane_images: Default::default(), pane_feeds: Default::default(), bookmarks: HashMap::new(), bookmark_reqs: HashMap::new(), bookmarks_asked: HashMap::new(), pending_focus: None, split_reqs: HashSet::new(), duplicates: HashMap::new(), hover: None, preview: None, preview_leave: None, space_for_new_session: None,
             name_edit: None, pending_show: None, pending_pane: None, pump: None, term_pump: None,
@@ -936,7 +929,7 @@ impl Client {
                     if programs { Took::Programs } else { Took::Layout }
                 }
                 None => {
-                    if self.on_conversations_message(message.as_ref()) || self.on_earlier_message(message.as_ref()) || self.on_pane_info_message(message.as_ref()) || self.on_sidebar_reply(message.as_ref()) || self.on_pane_reply(message.as_ref()) || self.on_close_reply(message.as_ref()) || self.on_title_message(message.as_ref()) || self.on_settings_reply(message.as_ref()) || self.on_palette_reply(message.as_ref()) || self.on_toast_message(message.as_ref()) || self.on_procs_message(message.as_ref()) || self.on_plugin_message(message.as_ref()) || self.on_running_message(message.as_ref()) || self.on_files_message(message.as_ref()) || self.on_feed_message(message.as_ref()) {
+                    if self.on_conversations_message(message.as_ref()) || self.on_pane_info_message(message.as_ref()) || self.on_sidebar_reply(message.as_ref()) || self.on_pane_reply(message.as_ref()) || self.on_close_reply(message.as_ref()) || self.on_title_message(message.as_ref()) || self.on_settings_reply(message.as_ref()) || self.on_palette_reply(message.as_ref()) || self.on_toast_message(message.as_ref()) || self.on_procs_message(message.as_ref()) || self.on_plugin_message(message.as_ref()) || self.on_running_message(message.as_ref()) || self.on_files_message(message.as_ref()) || self.on_feed_message(message.as_ref()) {
                         return Took::Other;
                     }
                     match message.as_ref() {
@@ -1229,7 +1222,6 @@ impl Client {
                 // A host that could not be reached takes the menu item waiting on it with it.
                 self.win.after_switch = None;
                 server::link(&self.endpoint, false);
-                self.drop_earlier();
                 Took::Other
             }
             // The sidebar draws it from the directory's record.
@@ -1701,10 +1693,10 @@ impl Client {
     pub fn selected_text(&self) -> Option<String> {
         let sel = self.selection.as_ref().filter(|s| !s.is_empty())?;
         let (first, last) = sel.range();
-        let kept = self.row_texts.borrow();
+        let kept = self.kept_rows.borrow();
         let mut parts = vec![];
         for (&row, texts) in kept.get(&sel.agent).into_iter().flat_map(|rows| rows.range(first.row..=last.row)) {
-            for (block, text) in texts.iter().enumerate() {
+            for (block, text) in texts.texts.iter().map(|t| &t.text).enumerate() {
                 if let Some(range) = sel.slice(row, block, text.len()) {
                     let (mut a, mut b) = (range.start, range.end);
                     while !text.is_char_boundary(a) {
@@ -2101,10 +2093,10 @@ impl Client {
             // Revealing a row moves the column away from its end, as a scroll up does, and a
             // scroll up is what stops the list following the stream.
             column.state.scroll_by(px(-1.));
-            column.state.scroll_to_reveal_item(row + self.earlier_len(agent));
+            column.state.scroll_to_reveal_item(row);
         }
     }
-    /// Scroll `agent`'s column to its first item, the oldest earlier conversation when it has one.
+    /// Scroll `agent`'s column to its first row.
     pub fn reveal_top(&self, agent: &str) {
         if let Some(column) = self.columns.get(agent) {
             column.state.scroll_by(px(-1.));
@@ -2134,7 +2126,7 @@ impl Client {
     pub fn column_scroll(&self, agent: &str) -> Option<(usize, f32, bool)> {
         let column = self.columns.get(agent)?;
         let top = column.state.logical_scroll_top();
-        Some((top.item_ix.saturating_sub(self.earlier_len(agent)), f32::from(top.offset_in_item), column.state.is_following_tail()))
+        Some((top.item_ix, f32::from(top.offset_in_item), column.state.is_following_tail()))
     }
     /// How `agent`'s transcript sets its text: its space's `chat.*` settings, else the machine's.
     pub(super) fn chat_type(&self, agent: &str) -> ChatType {
@@ -2166,14 +2158,10 @@ impl Client {
         }
         let transcripts = &self.transcripts;
         self.columns.retain(|a, _| transcripts.contains_key(a));
-        self.row_texts.get_mut().retain(|a, _| transcripts.contains_key(a));
+        self.kept_rows.get_mut().retain(|a, _| transcripts.contains_key(a));
         let agents: Vec<String> = self.transcripts.keys().cloned().collect();
         for agent in agents {
             let queue = self.queue_view(&agent);
-            // The earlier conversations' items come first; every row index below is the live
-            // transcript's, `e` items further down the list.
-            let earlier = self.earlier_shape(&agent);
-            let e = earlier.0;
             let (space, dir) = self.agent_place(&agent).map(|p| (p.0, p.2)).unzip();
             let font = self.chat_type_in(space);
             let layout = self.chat_layout(&agent);
@@ -2182,17 +2170,12 @@ impl Client {
             let busy = t.busy();
             let changed = t.take_changed();
             let replaced = t.take_replaced();
-            // Under earlier conversations an empty transcript draws its prompt as one more item.
-            let count = t.rows.len() + usize::from(t.busy()) + usize::from(e > 0 && t.rows.is_empty() && !t.busy());
+            let count = t.rows.len() + usize::from(t.busy());
             let column = self.columns.entry(agent.clone()).or_insert_with(|| {
                 let state = ListState::new(0, ListAlignment::Bottom, px(OVERDRAW));
                 state.set_follow_mode(FollowMode::Tail);
-                Column { state, width: 0., count: 0, queue: composer::QueueView::default(), reply_ends: vec![], links: (0, 0), earlier: (0, 0), font, lines: chat_lines::Lines { layout, ..Default::default() } }
+                Column { state, width: 0., count: 0, queue: composer::QueueView::default(), reply_ends: vec![], links: (0, 0), font, ticks: String::new(), lines: chat_lines::Lines { layout, ..Default::default() } }
             });
-            if column.earlier != earlier && !replaced {
-                column.state.splice(0..column.earlier.0, e);
-                column.earlier = earlier;
-            }
             let mut from = changed.unwrap_or(usize::MAX);
             // What the shared library lays the rows out into changes with the rows, the agent
             // being busy (a turn's edits card waits for its end) and the chat.* settings.
@@ -2204,12 +2187,12 @@ impl Client {
             if column.links != generation {
                 column.links = generation;
                 from = 0;
+                self.kept_rows.get_mut().remove(&agent);
                 self.links.remeasured.set(self.links.remeasured.get() + 1);
             }
-            // Another size, face or spacing changes every row's height, the earlier conversations' too.
+            // Another size, face or spacing changes every row's height.
             if column.font != font {
                 column.font = font;
-                column.state.remeasure_items(0..e);
                 from = 0;
             }
             // A turn that ends gives its last reply the buttons' line, which makes that row taller.
@@ -2235,24 +2218,23 @@ impl Client {
                 continue;
             }
             if replaced {
-                column.state.splice(0..column.earlier.0 + column.count, e + count);
+                column.state.splice(0..column.count, count);
                 column.state.set_follow_mode(FollowMode::Tail);
-                column.earlier = earlier;
                 from = 0;
             } else {
                 // Rows that are still there are measured again where they stand, so a reader
                 // scrolled into one keeps their place; only the tail is added or taken away.
                 from = from.min(kept);
                 if from < kept {
-                    column.state.remeasure_items(e + from..e + kept);
+                    column.state.remeasure_items(from..kept);
                 }
                 if column.count != count {
-                    column.state.splice(e + kept..e + column.count, count - kept);
+                    column.state.splice(kept..column.count, count - kept);
                 }
             }
             column.count = count;
             column.queue = queue;
-            if let Some(rows) = self.row_texts.get_mut().get_mut(&agent) {
+            if let Some(rows) = self.kept_rows.get_mut().get_mut(&agent) {
                 rows.split_off(&from);
             }
         }
@@ -2269,9 +2251,16 @@ impl Client {
             }
         }
     }
-    /// Whether row `row` of `agent`'s transcript has its texts in `row_texts`.
+    /// Keep what a row was drawn from until it changes.
+    fn keep_row(&self, texts: Texts) {
+        if let Some(mut kept) = texts.kept {
+            kept.texts.truncate(texts.next);
+            self.kept_rows.borrow_mut().entry(texts.agent).or_default().insert(texts.row, kept);
+        }
+    }
+    /// Whether row `row` of `agent`'s transcript has its texts in `kept_rows`.
     fn texts_kept(&self, agent: &str, row: usize) -> bool {
-        self.row_texts.borrow().get(agent).is_some_and(|rows| rows.contains_key(&row))
+        self.kept_rows.borrow().get(agent).is_some_and(|rows| rows.contains_key(&row))
     }
     /// Copy the selection to the clipboard. Returns whether there was one.
     pub fn copy_selection(&self, cx: &mut App) -> bool {
@@ -2352,9 +2341,7 @@ impl Client {
         let gone: Vec<String> = self.transcripts.keys().filter(|a| !self.spaces.holds_agent(a)).cloned().collect();
         for agent in gone {
             self.transcripts.remove(&agent);
-            self.earlier.remove(&agent);
             self.chat_open.remove(&agent);
-            self.parsed.get_mut().retain(|(a, _), _| *a != agent);
             if self.attached.remove(&agent) && self.server_has("agent_detach") {
                 self.send(&ClientMsg::AgentDetach { agent });
             }
@@ -3181,7 +3168,67 @@ impl Client {
     /// One pane as the grid or a card draws it: its header, its body and its palette.
     /// An agent pane's body for `p`: the transcript, request card, composer and status line, and
     /// the composer's height.
-    fn agent_body(&mut self, p: &Placed, window: &mut Window, cx: &mut Context<Self>) -> (gpui::Div, f32) {
+    /// The conversation of the chat in `p` and what lies over the pane: the open subagent list in its corner, an open picture.
+    fn agent_column(&mut self, p: &Placed, cx: &mut Context<Self>) -> gpui::Div {
+        let (r, agent) = (p.rect, p.leaf.agent.as_deref());
+        let body = r.h - TITLE - 2. * PAD;
+        let reply_w = self.chat_width(agent, r.w) - 2. * (PAD + TRANSCRIPT_SIDE);
+        // An empty transcript shows the prompt and the Recent shortcut in place of the
+        // column; rows arriving drop the shortcut's list, so the next empty one asks again.
+        let empty = match agent {
+            Some(a) if self.transcripts.get(a).is_some_and(|t| t.rows.is_empty()) => Some(self.empty_conversation(&p.leaf.id, a, cx)),
+            Some(a) => {
+                self.conversations.recent.remove(a);
+                None
+            }
+            None => None,
+        };
+        if let Some(column) = agent.and_then(|a| self.columns.get_mut(a)) {
+            column.width = reply_w;
+            let ticks = wheel_chat::marks::ticked_lines(agent.and_then(|a| self.drafts.get(&self.keys.of(a))).cloned().unwrap_or_default());
+            if column.ticks != ticks {
+                column.ticks = ticks;
+                agent.and_then(|a| self.kept_rows.get_mut().remove(a));
+            }
+        }
+        let column = agent.and_then(|a| self.columns.get(a).map(|c| (a.to_owned(), c.state.clone(), c.font))).map(|(a, state, font)| {
+            let scope = Part::Column.scope(&p.leaf.id);
+            rem::RemScope::new(px(crate::transcript::chat_rem(font.size))).size_full().font_family(font.family).line_height(gpui::relative(font.line_height as f32))
+                .child(list(state, cx.processor(move |this, ix, _, cx| {
+                    // The list lays its rows out after the body returned; they record into its scope.
+                    this.enter_scope(&scope);
+                    let item = this.row_el(&a, ix, cx);
+                    this.enter_scope(scoped::SHELL);
+                    div().w_full().flex().justify_center().child(div().w_full().max_w(px(reply_w)).child(item)).into_any_element()
+                })).size_full())
+        });
+        let over = self.tasks_over(agent, crate::running::corner_fits(r.w - 2. * PAD, reply_w), cx);
+        let lightbox = agent.and_then(|_| {
+            let close = title::symbol(&self.symbols, "xmark", 12., crate::racks::TEXT_PRIMARY).map_or_else(|| div().child("\u{2715}").into_any_element(), IntoElement::into_any_element);
+            let (client, pane) = (cx.entity().downgrade(), p.leaf.id.clone());
+            let pressed = move |_: &mut Window, cx: &mut App| {
+                let _ = client.update(cx, |this, cx| {
+                    this.focus_pane(&pane);
+                    cx.notify();
+                });
+            };
+            // A divider or sidebar drag is followed by the window's own handlers, which the overlay would hide.
+            self.diagrams.lightbox.overlay(&p.leaf.id, (r.w - 2. - 2. * PAD, body), self.drag.is_none(), pressed, close)
+        });
+        let col = div().id(gpui::ElementId::Name(format!("transcript-{}", p.leaf.id).into())).size_full().overflow_hidden().px(px(TRANSCRIPT_SIDE));
+        let col = match (over.full, empty) {
+            (Some(full), _) => col.child(full),
+            (None, Some(empty)) => col.child(empty),
+            (None, None) => col.children(column),
+        };
+        // Placed from the top of the pane's body, which the conversation starts under.
+        let over_pane = || div().absolute().left_0().top(px(-LABEL)).w_full().h(px(body.max(1.))).overflow_hidden();
+        div().relative().size_full()
+            .child(rem::RemScope::new(px(CHAT_PANE_REM)).size_full().font_family(".SystemUIFont").child(div().relative().size_full().child(col).children(over.corner.map(|c| over_pane().child(c)))))
+            .children(lightbox.map(|l| over_pane().child(l)))
+    }
+    /// The composer of the chat in `p` with everything above and under it, at the bottom of the pane, and the room it takes.
+    fn agent_foot(&mut self, p: &Placed, window: &mut Window, cx: &mut Context<Self>) -> (gpui::Div, f32) {
         let r = p.rect;
         let chat_w = self.chat_width(p.leaf.agent.as_deref(), r.w);
         // The composer is as wide as the replies, and takes a pane narrower than their column whole.
@@ -3189,18 +3236,6 @@ impl Client {
         // A pane whose agent has not started yet shares no draft or scroll state with another.
         let agent = p.leaf.agent.as_deref();
         let harness = p.leaf.harness.as_deref().unwrap_or("");
-        // An empty transcript shows the prompt and the Recent shortcut in place of the
-        // column; rows arriving drop the shortcut's list, so the next empty one asks again.
-        let empty = match agent {
-            Some(a) if self.transcripts.get(a).is_some_and(|t| t.rows.is_empty()) && self.earlier_len(a) == 0 => Some(self.empty_conversation(&p.leaf.id, a, cx)),
-            // Under earlier conversations the column draws the prompt and keeps the list.
-            Some(a) if self.transcripts.get(a).is_some_and(|t| t.rows.is_empty()) => None,
-            Some(a) => {
-                self.conversations.recent.remove(a);
-                None
-            }
-            None => None,
-        };
         let raw = self.raw_context.contains(&p.leaf.id);
         // The config controls and the context ring sit in the button row under the draft (design §8.1).
         let extras = composer_extras_for(window, agent.and_then(|a| self.transcripts.get(a)), raw, box_w);
@@ -3211,7 +3246,6 @@ impl Client {
             crate::voice::Slot::Pill => fit.height = voice::PILL,
             crate::voice::Slot::Hidden => fit.height = 0.,
         }
-        let composer_h = fit.height;
         let look = self.composer_look_for(self.space_id.as_deref());
         let busy = agent.and_then(|a| self.transcripts.get(a)).is_some_and(Transcript::busy);
         let placeholder = crate::composer::placeholder(&look.placeholder, &self.pane_label(&p.leaf), busy, Some(self.keymap.symbol("dictate").as_str()).filter(|k| !k.is_empty()));
@@ -3229,22 +3263,7 @@ impl Client {
             Some(agent) if zone.is_none() => Some(self.footer_items_row(&p.leaf.id, agent, harness, footer_w, footer_h, window, cx).into_any_element()),
             _ => None,
         };
-        let reply_w = chat_w - 2. * (PAD + TRANSCRIPT_SIDE);
-        if let Some(column) = agent.and_then(|a| self.columns.get_mut(a)) {
-            column.width = reply_w;
-        }
         let t = agent.and_then(|a| self.transcripts.get(a));
-        let column = agent.and_then(|a| self.columns.get(a).map(|c| (a.to_owned(), c.state.clone(), c.font))).map(|(a, state, font)| {
-            let pane = p.leaf.id.clone();
-            rem::RemScope::new(px(crate::transcript::chat_rem(font.size))).size_full().font_family(font.family).line_height(gpui::relative(font.line_height as f32))
-                .child(list(state, cx.processor(move |this, ix, _, cx| {
-                    // The list lays its rows out after the body returned; they record into its pane.
-                    this.enter_scope(&pane);
-                    let item = this.column_item(&a, ix, cx);
-                    this.enter_scope(scoped::SHELL);
-                    div().w_full().flex().justify_center().child(div().w_full().max_w(px(reply_w)).child(item)).into_any_element()
-                })).size_full())
-        });
         let focused = self.keyboard_target().as_ref() == Some(&p.leaf.id);
         let menu = self.menu.clone().filter(|(a, _)| Some(a.as_str()) == agent).map(|(_, o)| o);
         // Directly above the composer, where a person answering has their hands: this agent's oldest waiting request.
@@ -3284,7 +3303,8 @@ impl Client {
         let muted = note.is_some();
         let error = refusal.or(note);
         let error = error.as_deref();
-        let tasks = self.task_parts(&p.leaf.id, agent, crate::running::corner_fits(r.w - 2. * PAD, reply_w), cx);
+        let reply_w = chat_w - 2. * (PAD + TRANSCRIPT_SIDE);
+        let tasks = self.task_strip(&p.leaf.id, agent, crate::running::corner_fits(r.w - 2. * PAD, reply_w), cx);
         let footer = FooterRow { items: footer_row_of_items, zone, height: footer_h, loading: agent.filter(|a| t.is_none_or(|t| t.footer.is_none()) && self.footer_texts(a).is_empty()).map(|_| self.footer_skeleton(self.space_id.as_deref())) };
         let chips_h = if typing { self.above_composer_height(agent, box_w - 2. * PAD) } else { 0. };
         let hint = agent.filter(|_| typing).and_then(|_| composer::hint_line(&look.hint));
@@ -3333,52 +3353,39 @@ impl Client {
         };
         let ring = agent.map(|a| context_ring(&p.leaf.id, a, t, raw, extras.figure, &self.controls, cx));
         let over = cx.has_active_drag() && agent.is_some_and(|a| self.file_drag.as_ref().is_some_and(|(held, _)| held == a));
-        let lightbox = agent.and_then(|_| {
-            let close = title::symbol(&self.symbols, "xmark", 12., crate::racks::TEXT_PRIMARY).map_or_else(|| div().child("\u{2715}").into_any_element(), IntoElement::into_any_element);
-            let (client, pane) = (cx.entity().downgrade(), p.leaf.id.clone());
-            let pressed = move |_: &mut Window, cx: &mut App| {
-                let _ = client.update(cx, |this, cx| {
-                    this.focus_pane(&pane);
-                    cx.notify();
-                });
-            };
-            // A divider or sidebar drag is followed by the window's own handlers, which the overlay would hide.
-            self.diagrams.lightbox.overlay(&p.leaf.id, (r.w - 2. - 2. * PAD, body), self.drag.is_none(), pressed, close)
-        });
-        (agent_pane(&p.leaf.id, agent, column, empty, body, card, card_h + list_h + chips_h + tasks.height, list, tasks, Attach { hint, snippets, chips, plus, over }, Composer { width: box_w - 2. * PAD, fit, input, error, muted, config, ring, mic, stop, voice, hidden: slot == crate::voice::Slot::Hidden }, footer, &self.controls, cx).children(lightbox), composer_h)
+        let room = fit.height + footer.height + STACK_GAPS + card_h + list_h + chips_h + tasks.height;
+        (chat_foot(&p.leaf.id, agent, body, room, card, list, tasks.strip, Attach { hint, snippets, chips, plus, over }, Composer { width: box_w - 2. * PAD, fit, input, error, muted, config, ring, mic, stop, voice, hidden: slot == crate::voice::Slot::Hidden }, footer, &self.controls, cx), room)
     }
-    /// Draw pane `pane`'s body, for its cached view: what it records while drawing replaces what it
-    /// recorded last time it drew.
-    pub(super) fn draw_body(&mut self, pane: &str, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
-        timing::span(&pane.into(), None, || self.draw_body_here(pane, window, cx))
+    /// Draw `part` of pane `pane`, for its cached view, and the room it takes when it is a chat's
+    /// foot: what it records while drawing replaces what it recorded last time it drew.
+    pub(super) fn draw_body(&mut self, pane: &str, part: Part, window: &mut Window, cx: &mut Context<Self>) -> (gpui::Div, f32) {
+        timing::span(&pane.into(), None, || self.draw_body_here(pane, part, window, cx))
     }
-    fn draw_body_here(&mut self, pane: &str, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
-        let page = self.bodies.pages.get(pane).copied();
-        let placed = self.bodies.placed.get(pane).cloned();
-        if page.is_none() && placed.is_none() {
-            return div();
+    fn draw_body_here(&mut self, pane: &str, part: Part, window: &mut Window, cx: &mut Context<Self>) -> (gpui::Div, f32) {
+        let scope = part.scope(pane);
+        self.controls.clear(&scope);
+        self.drawn.clear(&scope);
+        self.pictures.clear(&scope);
+        self.wraps.buttons.clear(&scope);
+        self.card_slots.clear(&scope);
+        if part != Part::Foot {
+            self.diagrams.lightbox.unhost(pane);
         }
-        self.controls.clear(pane);
-        self.drawn.clear(pane);
-        self.pictures.clear(pane);
-        self.wraps.buttons.clear(pane);
-        self.diagrams.lightbox.unhost(pane);
-        self.card_slots.clear(pane);
-        self.enter_scope(pane);
-        let body = match (page, placed) {
-            (Some((w, h)), _) => self.draw_page(pane, w, h, window, cx),
-            (None, Some(p)) => {
-                // The bodies it makes (its status line's page) are its own, kept while it replays; else the next replay drops them.
-                self.bodies.drawing(pane);
-                let (body, composer_h) = self.agent_body(&p, window, cx);
-                self.bodies.drew();
-                self.bodies.composer_h.insert(pane.to_owned(), composer_h);
-                body
+        self.enter_scope(&scope);
+        // The bodies it makes (a status line's page) are its own, kept while it replays; else the next replay drops them.
+        self.bodies.drawing(pane, part);
+        let placed = self.bodies.placed.get(pane).cloned();
+        let body = match (part, placed) {
+            (Part::Page, _) => {
+                let (w, h) = self.bodies.pages.get(pane).copied().unwrap_or_default();
+                (self.draw_page(pane, w, h, window, cx), 0.)
             }
-            (None, None) => unreachable!(),
+            (Part::Foot, Some(p)) => self.agent_foot(&p, window, cx),
+            (Part::Column, Some(p)) => (self.agent_column(&p, cx), 0.),
+            (_, None) => (div(), 0.),
         };
+        self.bodies.drew();
         self.enter_scope(scoped::SHELL);
-        *self.bodies.draws.entry(pane.to_owned()).or_default() += 1;
         body
     }
     /// What draws from now on records into `scope`: a pane's body, or the window's own frame.
@@ -3410,7 +3417,7 @@ impl Client {
     }
     /// Every pane body draws again on the next frame.
     pub fn invalidate_bodies(&mut self, cx: &mut App) {
-        self.bodies.mark(|_| true, |_| true, cx);
+        self.bodies.mark(|_, _| true, |_| true, cx);
     }
     /// The window was notified: every agent body draws again, and each plugin page whose own
     /// state changed since the last notify.
@@ -3418,7 +3425,7 @@ impl Client {
         let changed = self.plugins.take_changed();
         // A notify may be an embedded terminal's selection, scroll or cursor.
         let embedding = self.term_embed_hosts(None);
-        self.bodies.mark(|_| true, |pane| changed(pane) || embedding.contains(pane), cx);
+        self.bodies.mark(|_, _| true, |pane| changed(pane) || embedding.contains(pane), cx);
     }
     fn pane_element(&mut self, p: &Placed, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
         let r = p.rect;
@@ -3451,7 +3458,7 @@ impl Client {
             }
             _ if native => div(),
             // The body draws as a cached view of its own (`body.rs`); the frame and header draw here.
-            "agent" => div().child(self.bodies.view(p, (r.w - 2. - 2. * PAD, r.h - TITLE - 2. * PAD), cx)),
+            "agent" => div().child(self.bodies.chat(p, (r.w - 2. - 2. * PAD, r.h - TITLE - 2. * PAD), cx).element()),
             // The picker draws over the body (`picker_element`).
             "empty" => div(),
             other => div().child(format!("unimplemented: {other} pane\n{}", p.leaf.label)),
@@ -3464,18 +3471,9 @@ impl Client {
                 let id = p.leaf.id.clone();
                 // A press in an agent pane's transcript band starts a pointer selection.
                 let agent = p.leaf.agent.clone().filter(|_| p.leaf.kind == "agent");
-                let harness = p.leaf.harness.clone().unwrap_or_default();
                 move |this, e: &MouseDownEvent, _, cx| {
-                    // Read at the press from what the body drew last, which a cached body did not redo.
-                    let composer_h = this.bodies.composer_h.get(&id).copied().unwrap_or(COMPOSER);
-                    let listed = agent.as_deref().map_or(0, |a| this.command_matches(a, &harness).0.len());
-                    let chat_w = this.chat_width(agent.as_deref(), r.w);
-                    let card_w = if chat_w < r.w { chat_w - 2. * TRANSCRIPT_SIDE } else { chat_w } - 2. * PAD;
-                    let card_h = this.card_height(agent.as_deref(), r.h - TITLE - 2. * PAD, composer_h, card_w) + composer::command_list_height(listed) + agent.as_deref().map_or(0., |a| mention::list_height(this.mention_open(a, &harness)))
-                        + composer::dictation_prompt_height(&this.speech.dictation, agent.as_deref())
-                        + this.above_composer_height(agent.as_deref(), r.w - 2. * PAD);
-                    let footer_h = footer_height(agent.as_deref().and_then(|a| this.transcripts.get(a)));
-                    let band = (r.y + TITLE + PAD + LABEL)..(r.y + r.h - PAD - composer_h - footer_h - STACK_GAPS - card_h);
+                    // Read at the press: what the foot took when it last drew.
+                    let band = (r.y + TITLE + PAD + LABEL)..(r.y + r.h - PAD - this.bodies.foot_h(&id, cx));
                     this.press(format!("pane {id} at {:?}", e.position));
                     this.focus_pane(&id);
                     this.menu = None;
@@ -4031,7 +4029,7 @@ stages.mark("chrome");
         // A pane no longer drawn takes its body and what that body recorded with it.
         let bodies = self.bodies.end_frame();
         self.tick_tasks(cx);
-        let live = |scope: &str| scope == scoped::SHELL || bodies.contains(scope);
+        let live = |scope: &str| scope == scoped::SHELL || bodies.contains(body::scope_pane(scope));
         self.controls.retain_scopes(live);
         self.drawn.retain_scopes(live);
         self.pictures.retain_scopes(live);
@@ -4092,9 +4090,6 @@ fn file_url_path(path: &str) -> String {
     out
 }
 
-/// The composer's height while its draft fits on one line; a longer draft grows it
-/// (`wheel_views::composer::composer_fit`).
-const COMPOSER: f32 = wheel_views::composer::COMPOSER_MIN;
 /// The status line under the composer: the footer's items at the left, the config controls at
 /// the right.
 const FOOTER: f32 = 22.;
@@ -4117,12 +4112,12 @@ struct Column {
     reply_ends: Vec<usize>,
     /// The links generation the rows were measured at (`LinkState::generation_in`).
     links: (u64, u64),
-    /// The earlier conversations' items as last laid out (`Client::earlier_shape`).
-    earlier: (usize, u64),
     /// The text settings the rows were measured with (`Client::chat_type`).
     font: ChatType,
     /// What the shared chat library laid the transcript's rows out into.
     lines: chat_lines::Lines,
+    /// The boxes the draft ticks (`wheel_chat::marks::ticked_lines`), which the replies drew ticked.
+    ticks: String,
     /// The column's width in points as last drawn.
     width: f32,
 }
@@ -4176,29 +4171,21 @@ struct Composer<'a> {
     hidden: bool,
 }
 
-/// An agent pane's body: its label and state, the transcript column (`column`, the list of its
-/// rows, or `empty` while it has none), and the composer with the draft. Files dropped on the composer or its chips attach.
+/// A chat's composer with the draft, what stands above it and the footer, at the bottom of a body
+/// `height` tall and `room` tall together. Files dropped on the composer or its chips attach.
 #[allow(clippy::too_many_arguments)]
-fn agent_pane(pane: &str, agent: Option<&str>, column: Option<rem::RemScope>, empty: Option<gpui::Div>, height: f32, card: Option<gpui::Div>, card_h: f32, list: Option<gpui::Div>, tasks: running::TaskParts, attach: Attach, composer: Composer,
+fn chat_foot(pane: &str, agent: Option<&str>, height: f32, room: f32, card: Option<gpui::Div>, list: Option<gpui::Div>, strip: Option<gpui::Div>, attach: Attach, composer: Composer,
     footer: FooterRow, controls: &Rc<crate::view::scoped::Scoped<Control>>, cx: &mut Context<Client>) -> gpui::Div {
-    let col = div().id(gpui::ElementId::Name(format!("transcript-{pane}").into()))
-        .flex_none().overflow_hidden().px(px(TRANSCRIPT_SIDE)).h(px((height - LABEL - composer.fit.height - footer.height - STACK_GAPS - card_h).max(1.)));
-    let col = match (tasks.full, empty) {
-        (Some(full), _) => col.child(full),
-        (None, Some(empty)) => col.child(empty),
-        (None, None) => col.children(column),
-    };
     let composer_is_pill = composer.voice.is_some();
-    // Only the transcript gives up room; the label, a request card, the composer and the footer
+    // Only the conversation gives up room; the label, a request card, the composer and the footer
     // keep their heights, and whatever still does not fit is clipped at the pane's edge, as
     // Swift's AgentBody stack is.
     // As wide as the pane, so a long line (a task's output path, the footer's) truncates
     // instead of widening the body past the pane's edge.
     let body = div().relative().flex().flex_col().w_full().h(px(height.max(1.))).overflow_hidden()
-        .child(div().flex_none().h(px(LABEL)))
-        .child(col)
+        .child(div().flex_none().h(px(LABEL + (height - LABEL - room).max(1.))))
         .child(div().flex_none().w_full().flex().justify_center().child(div().w_full().max_w(px(composer.width)).flex().flex_col()
-        .children(tasks.strip)
+        .children(strip)
         .children(card)
         .children(list)
         .when_some(composer.voice, |d, pill| d.child(div().flex_none().mt(px(COMPOSER_ABOVE)).child(pill)))
@@ -4222,7 +4209,6 @@ fn agent_pane(pane: &str, agent: Option<&str>, column: Option<rem::RemScope>, em
                 box_mark: agent.map(|a| recorded(a, "composer", controls).into_any_element()),
             }).mt(px(COMPOSER_ABOVE))), cx)))
         .child(footer_row(agent.unwrap_or(""), footer, controls))));
-    let body = body.children(tasks.corner);
     // `interface.font.*` stops at a chat: its composer and cards are measured in these points.
     div().child(rem::RemScope::new(px(CHAT_PANE_REM)).w_full().font_family(".SystemUIFont").child(body))
 }
@@ -4235,18 +4221,12 @@ use wheel_views::status::STATUS_LINE;
 impl Client {
     /// Row `ix` of `agent`'s transcript, or the running line after the last row while a turn is
     /// in progress. Its texts are recorded in `drawn` with their layouts when they are painted, so
-    /// a pointer selection can find them, and kept in `row_texts` until the row changes, so a copy
-    /// can read them.
+    /// a pointer selection can find them, and kept in `kept_rows` until the row changes, so the
+    /// next draw makes none again and a copy can read them.
     fn row_el(&self, agent: &str, ix: usize, cx: &mut Context<Self>) -> gpui::Div {
         let Some(t) = self.transcripts.get(agent) else { return div() };
-        self.row_of(agent, None, t, ix, cx)
-    }
-    /// Row `ix` of transcript `t`: `agent`'s live one, or, with `past`, the earlier conversation
-    /// of that id, drawn with no buttons, queue lines, selection or message menu.
-    fn row_of(&self, agent: &str, past: Option<&str>, t: &Transcript, ix: usize, cx: &mut Context<Self>) -> gpui::Div {
-        let live = past.is_none();
         let Some(row) = t.rows.get(ix) else {
-            if !(live && t.busy()) {
+            if !t.busy() {
                 return div();
             }
             // HANDOFF.md §4.7: what the turn waits on.
@@ -4254,33 +4234,28 @@ impl Client {
             let (phase, words, since) = crate::running::live_line(t, waiting);
             return wheel_views::status::live_status(phase, &words, since, crate::running::turn_started(t), crate::status::arc(phase.tint()).into_any_element(), recorded(agent, "status", &self.controls).into_any_element(), Some(crate::status::shimmer_letter));
         };
-        // An earlier conversation's rows key their texts and caches apart from the live ones.
-        let key = past.map_or_else(|| agent.to_owned(), |id| format!("{agent}~{id}"));
-        let queue = self.columns.get(agent).map(|c| &c.queue).filter(|_| live);
-        let selection = self.selection.as_ref().filter(|s| live && s.agent == agent);
-        let kept = (live && !self.texts_kept(agent, ix)).then(Vec::new);
-        // Looked up by the agent, not `key`: an earlier conversation's rows read the same space.
+        let queue = self.columns.get(agent).map(|c| &c.queue);
+        let selection = self.selection.as_ref().filter(|s| s.agent == agent);
+        let kept = Some(self.kept_rows.borrow_mut().get_mut(agent).and_then(|rows| rows.remove(&ix)).unwrap_or_default());
         let (space, dir) = self.agent_place(agent).map(|p| (p.0, p.2)).unzip();
         let (dir, look) = (dir.unwrap_or_default(), self.chat_type_in(space));
-        let hover = self.links.hover.as_ref().filter(|h| h.agent == key && h.row == ix).map(|h| (h.block, h.range.clone()));
-        let mut texts = Texts { agent: key.clone(), row: ix, next: 0, selection, hover, drawn: &self.drawn, pictures: &self.pictures, kept, images: &self.images, diagrams: &self.diagrams, diagram: 0, charts: &self.charts, chart: 0, overlays: vec![], last_layout: None, narrow: self.reply_narrow(agent), wraps: &self.wraps, dir, open_link: Self::link_opener(cx), body: look.reply_colour(), look, symbols: &self.symbols, raster: crate::appkit::images::symbol };
+        let hover = self.links.hover.as_ref().filter(|h| h.agent == agent && h.row == ix).map(|h| (h.block, h.range.clone()));
+        let mut texts = Texts { agent: agent.to_owned(), pane: body::scope_pane(&self.pictures.scope()).to_owned(), row: ix, next: 0, selection, hover, drawn: &self.drawn, pictures: &self.pictures, kept, images: &self.images, diagrams: &self.diagrams, diagram: 0, charts: &self.charts, chart: 0, overlays: vec![], last_layout: None, narrow: self.reply_narrow(agent), wraps: &self.wraps, dir, open_link: Self::link_opener(cx), body: look.reply_colour(), look, symbols: &self.symbols, raster: crate::appkit::images::symbol };
         // What the shared chat library laid this row out into: on its own, the first row of a
         // work line, and/or the last of a turn that ends with an edits card. A row folded into an
         // earlier line draws nothing.
-        let plan = if live { self.columns.get(agent).and_then(|c| c.lines.draws.get(ix)).cloned().unwrap_or_else(|| vec![chat_lines::Draw::Row]) } else { vec![chat_lines::Draw::Row] };
+        let plan = self.columns.get(agent).and_then(|c| c.lines.draws.get(ix)).cloned().unwrap_or_else(|| vec![chat_lines::Draw::Row]);
         if plan.is_empty() {
-            if let Some(kept) = texts.kept {
-                self.row_texts.borrow_mut().entry(agent.to_owned()).or_default().insert(ix, kept);
-            }
+            self.keep_row(texts);
             return div();
         }
         let own = plan.iter().find(|d| !matches!(d, chat_lines::Draw::Edits(_))).copied();
         let item = match own { Some(chat_lines::Draw::Item(k)) => Some(k), _ => None };
         let el = if own.is_none() { div() } else if let Some(k) = item { self.line_ctx(agent, cx).work_el(t, ix, k, &mut texts) } else { match &row.kind {
-            Kind::User { text, queued } => div().flex().flex_col().items_end().pb_1().group(format!("sent-{key}-{ix}"))
+            Kind::User { text, queued } => div().flex().flex_col().items_end().pb_1().group(format!("sent-{agent}-{ix}"))
                 .when(*queued, |d| d.child(div().text_xs().text_color(rgb(crate::racks::TEXT_TERTIARY)).child("queued")))
                 .child(user_bubble(self.user_content(agent, text, &mut texts, cx)))
-                .children(row.started.filter(|_| !*queued).map(|at| sent_line(at, format!("sent-{key}-{ix}"))))
+                .children(row.started.filter(|_| !*queued).map(|at| sent_line(at, format!("sent-{agent}-{ix}"))))
                 .children(row.turn.zip(queue).and_then(|(turn, queue)| composer::queue_line(agent, turn, *queued, false, queue, &self.controls, cx))),
             // Drawn as a queued message is, with the same line under it less Edit.
             Kind::Reload { text } => div().flex().flex_col().items_end().pb_1()
@@ -4288,25 +4263,18 @@ impl Client {
                 .child(user_bubble(self.user_content(agent, text, &mut texts, cx)))
                 .children(row.turn.zip(queue).and_then(|(turn, queue)| composer::queue_line(agent, turn, true, true, queue, &self.controls, cx))),
             Kind::Reply(x) => {
-                let blocks = {
-                    let mut cache = self.parsed.borrow_mut();
-                    let generation = self.links.generation_in(&texts.dir);
-                    // The last row of a busy agent is still streaming.
-                    let streaming = live && t.busy() && ix + 1 == t.rows.len();
-                    let entry = cache.entry((texts.agent.clone(), row.id)).or_insert_with(|| (String::new(), (u64::MAX, u64::MAX), false, Rc::new(vec![]), String::new()));
+                // The last row of a busy agent is still streaming.
+                let streaming = t.busy() && ix + 1 == t.rows.len();
+                let made = texts.kept.as_ref().and_then(|k| k.blocks.as_ref()).filter(|b| b.0 == streaming).map(|b| b.1.clone());
+                let blocks = made.unwrap_or_else(|| {
                     // Its boxes show what the composer holds ticked.
-                    let ticks = wheel_chat::marks::ticked_lines(self.drafts.get(&self.keys.of(agent)).cloned().unwrap_or_default());
-                    if entry.0 != *x || entry.1 != generation || entry.2 != streaming || entry.4 != ticks {
-                        let drawn = wheel_chat::marks::reply_markdown(x.clone(), ticks.clone());
-                        let blocks = Rc::new(self.linked_blocks(agent, &markdown::parse(&drawn), streaming));
-                        *entry = (x.clone(), generation, streaming, blocks, ticks);
-                    }
-                    entry.3.clone()
-                };
-                let col = blocks_el(&blocks, &mut texts, &self.highlights, cx);
-                if !live {
-                    return col.w_full().pb_1();
+                    let drawn = wheel_chat::marks::reply_markdown(x.clone(), self.columns.get(agent).map(|c| c.ticks.clone()).unwrap_or_default());
+                    Rc::new(self.linked_blocks(agent, &markdown::parse(&drawn), streaming))
+                });
+                if let Some(kept) = &mut texts.kept {
+                    kept.blocks = Some((streaming, blocks.clone()));
                 }
+                let col = blocks_el(&blocks, &mut texts, &self.highlights, cx);
                 // Only the last reply of a finished turn has buttons (copy, and fork when the turn can): on a
                 // line of their own under it that keeps its height, drawn while the pointer is on the reply.
                 // A reply in the middle of a turn has none; its right-click menu still copies it.
@@ -4328,22 +4296,20 @@ impl Client {
             Kind::Thought(_) => self.line_ctx(agent, cx).thought_el(t, ix, &mut texts),
             Kind::Tool { .. } => self.line_ctx(agent, cx).tool_line(t, ix, &mut texts),
             Kind::Mode(m) => div().text_xs().text_color(rgb(crate::racks::TEXT_SECONDARY)).child(format!("Mode: {m}")),
-            Kind::Card(card) => self.card_row(&key, ix, card, cx),
-            Kind::Notice(x) => div().text_xs().text_color(rgb(crate::racks::TEXT_SECONDARY)).child(texts.inline("notice", &self.linked_text(agent, x), crate::racks::TEXT_SECONDARY)),
-            Kind::Error(x) => div().text_color(rgb(crate::racks::STOPPED)).child(texts.inline("error", &self.linked_text(agent, x), crate::racks::STOPPED)),
+            Kind::Card(card) => self.card_row(agent, ix, card, cx),
+            Kind::Notice(x) => div().text_xs().text_color(rgb(crate::racks::TEXT_SECONDARY)).child(texts.linked("notice", x, crate::racks::TEXT_SECONDARY, |t| self.linked_text(agent, t))),
+            Kind::Error(x) => div().text_color(rgb(crate::racks::STOPPED)).child(texts.linked("error", x, crate::racks::STOPPED, |t| self.linked_text(agent, t))),
        } };
-        if let Some(kept) = texts.kept {
-            self.row_texts.borrow_mut().entry(agent.to_owned()).or_default().insert(ix, kept);
-        }
+        self.keep_row(texts);
         // The card of the files the turn edited, under its last line.
         let card = plan.iter().find_map(|d| match d { chat_lines::Draw::Edits(k) => Some(*k), _ => None });
         // A message's right-click opens the message menu; its bounds are recorded for the check.
-        let el = if let (true, Some(_)) = (live, item) {
+        let el = if item.is_some() {
             // A work line or run of calls; the check presses it open by this name.
             el.relative().child(recorded(agent, &format!("line:{ix}"), &self.controls))
         } else if own != Some(chat_lines::Draw::Row) {
             el
-        } else if live && matches!(row.kind, Kind::User { .. } | Kind::Reply(_)) {
+        } else if matches!(row.kind, Kind::User { .. } | Kind::Reply(_)) {
             messages::message_presses(el.relative(), agent, ix, cx).child(recorded(agent, &format!("message:{ix}"), &self.controls))
         } else {
             el
@@ -4610,7 +4576,7 @@ fn context_ring(pane: &str, agent: &str, t: Option<&Transcript>, raw: bool, figu
 
 
 use wheel_gpui_core::transcript::{ChatType, InterfaceType};
-use wheel_views::chat::{Texts, blocks_el, user_bubble};
+use wheel_views::chat::{KeptRow, Texts, blocks_el, user_bubble};
 
 /// What stops a window from making a native view.
 struct ViewGate {

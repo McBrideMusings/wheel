@@ -216,7 +216,7 @@ pub fn diagram_el(kind: Kind, code: &str, texts: &mut Texts, cx: &App) -> Result
                 div().px(px(12.)).pt(px(4.)).pb(px(10.)).font_family(crate::chat::MONO).text_size(px(wheel_chat::metrics::METRICS.code_size as f32)).line_height(relative(1.5)).child(words)
             } else {
                 let picture = gpui::img(gpui::ImageSource::Render(image.clone())).w(px(w)).h(px(h)).max_w_full().object_fit(gpui::ObjectFit::Contain);
-                let pane = texts.pictures.scope();
+                let pane = texts.pane.clone();
                 let picture = if texts.diagrams.lightbox.draws(&pane) {
                     let (lightbox, source) = (texts.diagrams.lightbox.clone(), code.to_owned());
                     div().p_2().child(div()

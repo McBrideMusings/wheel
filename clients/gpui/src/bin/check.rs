@@ -459,7 +459,7 @@ async fn experiment(output: PathBuf, cx: &mut AsyncApp) -> Result<Value> {
     eprintln!("check: perms.racks_keys {racks_keys_report}");
     let (run, commands_listed, by_arrows, co_listed, by_tab, by_click, queue_ids, took_back, cleared_queue, queued_then_sent, saw_sending, control_return_ran, esc_stopped) = composer_and_queue(run, agent_pane.clone(), agent_name.clone(), cli_path.clone(), cx).await?;
     let (run, attachments_report) = attachments(run, agent_pane.clone(), agent_name.clone(), cli_path.clone(), cx).await?;
-    let (run, conversations_from, listed, old_id, new_id, new_id_differs, recent_report, resumed_rows, codex_pane_streams, earlier_report) = conversations(run, agent_pane.clone(), agent_name.clone(), cli_path.clone(), cx).await?;
+    let (run, conversations_from, listed, old_id, new_id, new_id_differs, recent_report, resumed_rows, codex_pane_streams, elsewhere_report) = conversations(run, agent_pane.clone(), agent_name.clone(), cli_path.clone(), cx).await?;
     let (run, paging_report) = conversation_paging(run, agent_pane.clone(), agent_name.clone(), cli_path.clone(), old_id.clone(), cx).await?;
     eprintln!("check: conversations.paging {paging_report}");
     let (run, fork_row, fork_text, fork_rows, reply_buttons, fork_report) = fork_and_reply_buttons(run, agent_pane.clone(), agent_name.clone(), cli_path.clone(), cx).await?;
@@ -469,7 +469,7 @@ async fn experiment(output: PathBuf, cx: &mut AsyncApp) -> Result<Value> {
     let (run, running_workflow_report) = running_workflow(run, agent_pane.clone(), agent_name.clone(), cx).await?;
     let (run, steps_report) = step_list(run, agent_pane.clone(), agent_name.clone(), cx).await?;
     let (run, plus_menu_report) = plus_menu(run, agent_name.clone(), cx)?;
-    let conversations_report = json!({"plus_menu": plus_menu_report, "reply_buttons": reply_buttons, "recent": recent_report, "earlier": earlier_report, "listed": listed, "new_id_differs": new_id_differs, "resumed_rows": resumed_rows, "codex_pane_streams": codex_pane_streams, "old_id": old_id, "new_id": new_id, "opened_from": conversations_from, "paging": paging_report});
+    let conversations_report = json!({"plus_menu": plus_menu_report, "reply_buttons": reply_buttons, "recent": recent_report, "open_elsewhere": elsewhere_report, "listed": listed, "new_id_differs": new_id_differs, "resumed_rows": resumed_rows, "codex_pane_streams": codex_pane_streams, "old_id": old_id, "new_id": new_id, "opened_from": conversations_from, "paging": paging_report});
     let composer_report = json!({"commands_listed": commands_listed, "picked_by_arrows": by_arrows, "co_listed": co_listed, "picked_by_tab": by_tab, "picked_by_click": by_click,
         "queued_then_sent": queued_then_sent, "saw_sending_now": saw_sending, "cleared_queue": cleared_queue, "took_back": took_back, "control_return_ran": control_return_ran, "esc_stopped_with_draft": esc_stopped, "queue_actions": queue_ids});
     let perms_report = json!({"card_shown": card_shown, "answered_by_key": answered_by_key, "resolved_from_cli": resolved_from_cli,
@@ -1550,7 +1550,7 @@ async fn inline_image(run: Run, agent_pane: String, agent_name: String, cli_path
     ensure!(gone["loaded"] == false && gone["error"].as_str().is_some_and(|e| !e.is_empty()), "the missing image should say why: {gone}");
     // The image splits the reply: its paragraphs are drawn as texts, the alt text is not.
     let drawn = window.update(cx, |c, _, _| c.drawn_texts(&agent_name))?;
-    let texts: Vec<String> = drawn.iter().filter(|d| d.row == row).map(|d| d.text.clone()).collect();
+    let texts: Vec<String> = drawn.iter().filter(|d| d.row == row).map(|d| d.text.to_string()).collect();
     ensure!(texts.iter().any(|t| t.ends_with("The chart:")) && texts.iter().all(|t| !t.contains("a gradient")), "the reply's texts: {texts:?}");
     // wheel-eg4e.19.13: the missing file is written and the PNG rewritten at another size; a new
     // row asks again, and both draw what is on disk now.
@@ -1630,7 +1630,7 @@ async fn mermaid_reply(run: Run, agent_pane: String, agent_name: String, cli_pat
         let failed = list.iter().find(|d| d["drawn"] == false).ok_or_else(|| anyhow::anyhow!("the broken block was not listed: {listed}"))?;
         ensure!(failed["error"].as_str().is_some_and(|e| !e.is_empty()), "the broken block should say why: {failed}");
         // The broken block's source and its error are drawn as texts; the flowchart's source is not.
-        let texts: Vec<String> = window.update(cx, |c, _, _| c.drawn_texts(agent))?.into_iter().filter(|d| d.row == row).map(|d| d.text).collect();
+        let texts: Vec<String> = window.update(cx, |c, _, _| c.drawn_texts(agent))?.into_iter().filter(|d| d.row == row).map(|d| d.text.to_string()).collect();
         ensure!(texts.iter().any(|t| t.contains("((((")) && texts.iter().all(|t| !t.contains("B -->|yes| C[Land]")), "the reply's texts: {texts:?}");
         set_zoom(&mut run, pane, false, cx).await?;
         Ok((run, json!({"pane": pane, "agent": agent, "row": row, "diagrams": list, "texts": texts})))
@@ -1680,7 +1680,7 @@ async fn chart_reply(mut run: Run, agent_pane: String, agent_name: String, cli_p
     let failed = list.iter().find(|d| d["drawn"] == false).ok_or_else(|| anyhow::anyhow!("the pie block was not listed: {listed}"))?;
     ensure!(failed["error"] == "mark \"geoshape\" is not drawn", "the second block should say why: {failed}");
     // The pie block's source is drawn as text (its reason line, under it, is in client-chart.png); the bar chart's source is not.
-    let texts: Vec<String> = window.update(cx, |c, _, _| c.drawn_texts(agent))?.into_iter().filter(|d| d.row == row).map(|d| d.text).collect();
+    let texts: Vec<String> = window.update(cx, |c, _, _| c.drawn_texts(agent))?.into_iter().filter(|d| d.row == row).map(|d| d.text.to_string()).collect();
     ensure!(texts.iter().any(|t| t.contains("\"geoshape\"")) && texts.iter().all(|t| !t.contains("\"Tue\"")), "the reply's texts: {texts:?}");
     set_zoom(&mut run, &agent_pane, false, cx).await?;
     Ok((run, json!({"row": row, "charts": list, "texts": texts})))
@@ -4064,7 +4064,6 @@ async fn conversations(run: Run, agent_pane: String, agent_name: String, cli_pat
         native.call(json!({"op":"post_mouse","kind":"down","point":p}));
         native.call(json!({"op":"post_mouse","kind":"up","point":p}));
     };
-    let pane_now = |cx: &mut AsyncApp| window.update(cx, |c, _, _| c.state_json()["panes"][agent_pane.as_str()].clone());
     // The Conversations popover (wheel-ynjo.10.5.1): the pane menu's Conversations… lists the
     // fake agent's conversations for its directory, New conversation empties the transcript and
     // wheeld names a new id, and the earlier conversation's row brings its rows back.
@@ -4176,18 +4175,6 @@ async fn conversations(run: Run, agent_pane: String, agent_name: String, cli_pat
         }
     }
     ensure!(resumed_rows > 0, "resuming {old_id}: popover {}, rows {:?}", convs_now(cx)?, rows(cx)?.1.iter().take(4).map(|r| format!("{:?}", r.kind)).collect::<Vec<_>>());
-    // Earlier conversations draw nowhere: this pane, back in the old conversation with the new one
-    // visited, draws none.
-    let earlier_report = {
-        let mut earlier = Value::Null;
-        for _ in 0..20 {
-            pump(&mut connection, 100, &mut layouts, window, cx).await?;
-            draw(window, None, cx)?;
-            earlier = pane_now(cx)?["earlier"].clone();
-            ensure!(earlier.as_array().is_some_and(Vec::is_empty), "the pane drew earlier conversations: {earlier}");
-        }
-        json!({"ordinary": earlier})
-    };
     // A Codex pane (wheel-fake-agent app-server) streams a reply to a message typed into it.
     let wheel = |args: &[&str]| -> Result<String> {
         let out = std::process::Command::new(&cli_path).args(["--url", &default_url(), "--token-file", &default_token_file().to_string_lossy()]).args(args).output()?;
@@ -4239,8 +4226,7 @@ async fn conversations(run: Run, agent_pane: String, agent_name: String, cli_pat
             break;
         }
     }
-    let earlier_report = json!({"ordinary": earlier_report["ordinary"], "open_elsewhere": elsewhere_report});
-    Ok((Run { connection, layouts, window, native, markers, output }, conversations_from, listed, old_id, new_id, new_id_differs, recent_report, resumed_rows, codex_pane_streams, earlier_report))
+    Ok((Run { connection, layouts, window, native, markers, output }, conversations_from, listed, old_id, new_id, new_id_differs, recent_report, resumed_rows, codex_pane_streams, elsewhere_report))
 }
 
 /// A conversation another pane is in: a second Claude pane's popover marks `old_id`, which

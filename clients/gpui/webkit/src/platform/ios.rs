@@ -12,7 +12,7 @@ use objc2_foundation::{NSDictionary, NSError, NSRect, NSString, NSURL, NSURLRequ
 use objc2_ui_kit::{UIApplication, UIColor, UIGraphicsImageRenderer, UIGraphicsImageRendererContext, UIImage, UIResponder, UIScrollView, UIView};
 use objc2_web_kit::{
     WKContentWorld, WKFrameInfo, WKNavigation, WKNavigationAction, WKNavigationDelegate, WKScriptMessage, WKSnapshotConfiguration,
-    WKUIDelegate, WKWebViewConfiguration,
+    WKBackForwardList, WKBackForwardListItem, WKUIDelegate, WKWebViewConfiguration,
 };
 use serde_json::Value;
 use std::{ptr::NonNull, rc::Weak};
@@ -69,6 +69,14 @@ impl WKWebView {
         #[unsafe(method(URL))]
         #[unsafe(method_family = none)]
         pub unsafe fn URL(&self) -> Option<Retained<NSURL>>;
+
+        #[unsafe(method(backForwardList))]
+        #[unsafe(method_family = none)]
+        pub unsafe fn backForwardList(&self) -> Retained<WKBackForwardList>;
+
+        #[unsafe(method(goToBackForwardListItem:))]
+        #[unsafe(method_family = none)]
+        pub unsafe fn goToBackForwardListItem(&self, item: &WKBackForwardListItem) -> Option<Retained<WKNavigation>>;
 
         #[unsafe(method(isLoading))]
         #[unsafe(method_family = none)]

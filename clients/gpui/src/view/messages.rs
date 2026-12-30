@@ -73,7 +73,7 @@ impl Client {
                 if !self.texts_kept(agent, row) {
                     drop(self.row_el(agent, row, cx));
                 }
-                self.row_texts.borrow().get(agent).and_then(|rows| rows.get(&row)).map(|texts| wheel_gpui_core::markdown::without_room(&texts.join("\n")))
+                self.kept_rows.borrow().get(agent).and_then(|rows| rows.get(&row)).map(|row| wheel_gpui_core::markdown::without_room(&row.texts.iter().map(|t| t.text.as_ref()).collect::<Vec<_>>().join("\n")))
             }
             _ => None,
         }

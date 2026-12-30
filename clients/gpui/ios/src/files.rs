@@ -745,6 +745,7 @@ impl Phone {
         let mut texts = Texts {
             body: wheel_gpui_core::racks::TEXT_PRIMARY,
             agent: format!("files:{key}"),
+            pane: key.to_owned(),
             row: 0,
             next: 0,
             selection: None,

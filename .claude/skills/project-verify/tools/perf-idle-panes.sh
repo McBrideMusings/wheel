@@ -42,10 +42,12 @@ AG="$(st --arg p "$A" '.panes[$p].agent')"
 
 record() { app_post "/metrics?action=start" >/dev/null; }
 stop() { app_post "/metrics?action=stop"; }
-report() { jq -c --arg n "$1" '{what:$n, frames, bodies, cpu_ms:(.main_cpu_ms | floor), frame_ms}' <<<"$2"; }
+report() { jq -c --arg n "$1" '{what:$n, frames, bodies, conversations, cpu_ms:(.main_cpu_ms | floor), frame_ms}' <<<"$2"; }
 drew() { jq -r --arg p "$2" '.bodies[$p] // 0' <<<"$1"; }
-# The most any pane beside the first drew.
-beside() { jq -r --arg p "$A" '[.bodies | to_entries[] | select(.key != $p) | .value] | max // 0' <<<"$1"; }
+# How often a chat drew its conversation, which its message box draws apart from.
+talked() { jq -r --arg p "$2" '.conversations[$p] // 0' <<<"$1"; }
+# The most either half of any chat beside the first drew.
+beside() { jq -r --arg p "$A" '[.bodies, .conversations | to_entries[] | select(.key != $p) | .value] | max // 0' <<<"$1"; }
 
 record; app_post "/agent/typing?agent=$AG&chars=$((TYPE_SECS * 10))&per_second=10&quiet=1" >/dev/null; sleep $((TYPE_SECS + 1)); TYPED="$(stop)"
 report typing "$TYPED"
@@ -54,7 +56,8 @@ report replies "$REPLIED"
 sleep 1; record; sleep 5; IDLE="$(stop)"
 report idle "$IDLE"
 check "typing draws the chat typed into ($(drew "$TYPED" "$A"))" test "$(drew "$TYPED" "$A")" -ge $((TYPE_SECS * 5))
-check "a reply draws the chat it is in ($(drew "$REPLIED" "$A"))" test "$(drew "$REPLIED" "$A")" -ge "$TURNS"
+check "typing draws the conversation above it at most 5 times ($(talked "$TYPED" "$A"))" test "$(talked "$TYPED" "$A")" -le 5
+check "a reply draws the chat it is in ($(talked "$REPLIED" "$A"))" test "$(talked "$REPLIED" "$A")" -ge "$TURNS"
 
 check "typing draws each chat beside it at most 5 times ($(beside "$TYPED"))" test "$(beside "$TYPED")" -le 5
 check "$TURNS replies draw each chat beside them at most $((TURNS * 8)) times ($(beside "$REPLIED"))" test "$(beside "$REPLIED")" -le $((TURNS * 8))
@@ -62,10 +65,10 @@ check "$TURNS replies draw each chat beside them at most $((TURNS * 8)) times ($
 # The first chat holds a card for the second pane, so it shows that agent's name, last reply and request.
 B="${P[1]}"
 w agent card --agent "$A" --pane "$B" >/dev/null; sleep 2
-# reaches <what> <pane...>: every pane named drew its body in the recording just stopped.
+# reaches <what> <pane...>: every pane named drew its conversation in the recording just stopped.
 reaches() {
   local what="$1" got p; shift; got="$(stop)"
-  for p in "$@"; do check "$what draws $p ($(drew "$got" "$p"))" test "$(drew "$got" "$p")" -ge 1; done
+  for p in "$@"; do check "$what draws $p ($(talked "$got" "$p"))" test "$(talked "$got" "$p")" -ge 1; done
 }
 record; w agent send "$B" "hello from beside" >/dev/null; sleep 1; reaches "a reply of the agent its card names" "$A" "$B"
 record; w pane rename "$B" "renamed beside" >/dev/null; sleep 1; reaches "a new name of the pane its card names" "$A"

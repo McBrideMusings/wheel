@@ -110,6 +110,7 @@ fi
 
 check "the drag drew frames" test "$(field "$DRAG" .frames)" -gt 30
 check "a divider drag re-runs at most one body per pane" test "$(field "$DRAG" .bodies_total)" -le 4
+check "a divider drag draws each conversation at most once" test "$(field "$DRAG" '[.conversations[]] | max // 0')" -le 1
 check "a divider drag sends at most one termResize per terminal" test "$(field "$DRAG" .term_resizes)" -le 4
 check "four zoom toggles send one termResize each" test "$(field "$ZOOM" .term_resizes)" -le 4
 eq "no terminal sends the same grid twice in a row through the motion" "$(st "$REPEATS")" 0

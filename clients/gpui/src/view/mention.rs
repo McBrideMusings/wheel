@@ -71,14 +71,6 @@ impl Client {
         Some((rows, at))
     }
 
-    /// The rows `agent`'s `@` list shows, for the room it takes; None while the command list holds the place or the list is shut.
-    pub(super) fn mention_open(&self, agent: &str, harness: &str) -> Option<usize> {
-        if !self.command_matches(agent, harness).0.is_empty() {
-            return None;
-        }
-        self.mention_matches(agent).map(|(rows, _)| rows.len())
-    }
-
     /// A key while the `@` list is open, the commands' keys: Up and Down move, Tab and Return take the
     /// highlighted pane (Return never sends while the list shows panes), Esc shuts the list. False leaves
     /// the key to the rest, so `@README` typed out and sent goes as typed.
@@ -204,7 +196,7 @@ impl Client {
             let mut row = div().flex().flex_wrap().items_center().gap_x(px(4.)).gap_y(px(2.));
             if pieces.is_empty() {
                 // A blank line keeps its height.
-                row = row.child(texts.inline("user", &self.linked_text(agent, "\u{a0}"), crate::racks::TEXT_PRIMARY));
+                row = row.child(texts.linked("user", "\u{a0}", crate::racks::TEXT_PRIMARY, |t| self.linked_text(agent, t)));
             }
             // Words and chips are one wrapping text, so a chip sits in its sentence.
             let mut words = Text::default();

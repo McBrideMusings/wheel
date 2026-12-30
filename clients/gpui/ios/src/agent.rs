@@ -457,6 +457,7 @@ impl Phone {
         let mut texts = Texts {
             body: wheel_gpui_core::racks::TEXT_REPLY,
             agent: key.to_owned(),
+            pane: key.to_owned(),
             row: ix,
             next: 0,
             selection: None,

@@ -49,7 +49,7 @@ done
 sleep 4
 
 app_post "/metrics?action=start" >/dev/null
-app_post "/measure/sweep" >/dev/null
+STEPS="$(app_post "/measure/sweep" | jq -r .frames)"
 RESIZE="$(app_post "/metrics?action=stop")"
 
 field() { jq -r "$2" <<<"$1"; }
@@ -69,9 +69,9 @@ echo "$TABLE"
 if [ -n "${WHEEL_SHOTS:-}" ]; then mkdir -p "$WHEEL_SHOTS"; echo "$TABLE" >"$WHEEL_SHOTS/perf-longchat.txt"; fi
 
 check "the resize drew frames (over 30)" test "$(field "$RESIZE" .frames)" -gt 30
-# A frame that draws no transcript is cheap, so each chat pane must have drawn its body again on most frames.
+# A frame that draws no transcript is cheap, so each chat must have drawn its conversation again at most of the widths.
 for p in "$A" "$B"; do
-  check "pane $p redrew its transcript on most of the resize's frames" test "$(field "$RESIZE" ".bodies[\"$p\"] // 0")" -gt "$(( $(field "$RESIZE" .frames) / 2 ))"
+  check "pane $p redrew its transcript at most of the resize's $STEPS widths" test "$(field "$RESIZE" ".conversations[\"$p\"] // 0")" -gt "$((STEPS / 2))"
 done
 check "a long-chat window resize keeps frames under 34 ms (at most 10 over)" test "$(field "$RESIZE" .frame_ms.over_34ms)" -le 10
 check "a long-chat window resize: p95 frame under 17 ms" test "$(field "$RESIZE" '.frame_ms.p95 | floor')" -lt 17

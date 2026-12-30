@@ -500,7 +500,7 @@ impl Client {
     fn note_blank(&mut self, pane: &str, agent: &str) {
         let Some(t) = self.transcripts.get(agent) else { return };
         let context = t.context.map_or("none".to_owned(), |c| format!("{}%", c.percent()));
-        let facts = format!("state={} attaches={} context={context} earlier={} link={:?} server={}", t.state, t.attaches, self.earlier_len(agent), self.link, self.endpoint.server());
+        let facts = format!("state={} attaches={} context={context} link={:?} server={}", t.state, t.attaches, self.link, self.endpoint.server());
         if self.blank_logged.get(agent) == Some(&facts) {
             return;
         }

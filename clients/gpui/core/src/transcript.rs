@@ -367,26 +367,9 @@ impl Transcript {
         (turns < total).then_some(turns)
     }
 
-    /// Whether row `ix` is the last reply of a finished turn, which keeps a line for its buttons
-    /// under it; an earlier reply shows them over its corner while the pointer is on it
-    /// (`TranscriptView.swift`'s `lastRepliesOfFinishedTurns`). A queued message ends no turn.
-    pub fn ends_turn(&self, ix: usize) -> bool {
-        if !matches!(self.rows.get(ix).map(|r| &r.kind), Some(Kind::Reply(_))) {
-            return false;
-        }
-        for row in &self.rows[ix + 1..] {
-            match row.kind {
-                Kind::Reply(_) => return false,
-                Kind::User { queued: false, .. } => return true,
-                _ => {}
-            }
-        }
-        !self.busy()
-    }
-
     /// The replies that draw their buttons (copy, play, fork) on a line of their own under them:
-    /// the ends of finished turns, in row order (`ends_turn` for every row, in one pass from the
-    /// end), whatever the harness can fork (`lastRepliesOfFinishedTurns`).
+    /// the last reply of each finished turn, in row order, whatever the harness can fork. A queued
+    /// message ends no turn.
     pub fn turn_ends(&self) -> Vec<usize> {
         let (mut ends, mut finished, mut found) = (vec![], !self.busy(), false);
         for (ix, row) in self.rows.iter().enumerate().rev() {
@@ -1071,17 +1054,13 @@ mod tests {
         let running = t.rows.len() - 1;
         assert!(matches!(t.rows[running].kind, Kind::Reply(_)));
         assert_eq!(t.fork_turns(running, true), None);
-        assert!(!t.ends_turn(running));
         assert_eq!(t.turn_ends(), vec![replies[0], replies[2], replies[4]]);
         // A message queued behind the running turn ends nothing and leaves it running.
         ev(&mut t, json!({"kind":"user","text":"four","turn":4}));
-        assert!(!t.ends_turn(running));
         assert_eq!(t.fork_turns(running, true), None);
         assert_eq!(t.turn_ends(), vec![replies[0], replies[2], replies[4]]);
-        assert_eq!(t.turn_ends(), (0..t.rows.len()).filter(|&i| t.ends_turn(i)).collect::<Vec<_>>());
         // Once it is over, its last reply forks through three turns.
         t.state = "ready".into();
-        assert!(t.ends_turn(running));
         assert_eq!(t.fork_turns(running, true), Some(3));
         assert_eq!(t.turn_ends(), vec![replies[0], replies[2], replies[4], running]);
     }
