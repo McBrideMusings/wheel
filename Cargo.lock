@@ -7874,6 +7874,7 @@ dependencies = [
  "json-patch",
  "libc",
  "logship",
+ "mdns-sd",
  "pulldown-cmark",
  "regex",
  "rustls",
