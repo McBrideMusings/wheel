@@ -147,7 +147,7 @@ async fn a_client_away_when_a_page_reloaded_finds_it_in_its_next_status() {
             heard.push((pane, mark));
         }
     }
-    assert_eq!(heard, [("p3".to_string(), after["p3"]), ("p5".to_string(), after["p3"])]);
+    assert_eq!(heard, [("p5".to_string(), after["p3"]), ("p3".to_string(), after["p3"])], "a mirror hears it before its source");
     assert_eq!(after["p5"], after["p3"]);
 
     // A reload a person asks for is caught up the same way.

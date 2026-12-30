@@ -3,18 +3,21 @@
 //! act (parked, disconnected, wheeld restarting) is found by comparing. Views opened later load what is there now, so
 //! one record per page covers every view of it: each held view was loaded at the mark acted on, or after it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Default)]
 pub struct PageMarks {
     known: BTreeMap<String, u64>,
     acted: BTreeMap<String, u64>,
+    /// The pages told by name since `take_behind`.
+    told: BTreeSet<String>,
 }
 
 impl PageMarks {
     /// `pane_reload` told `page` to reload and moved its mark to `mark`.
     pub fn told(&mut self, page: &str, mark: u64) {
         self.known.insert(page.to_owned(), mark);
+        self.told.insert(page.to_owned());
     }
 
     /// `status` listed every mark. One that lists none comes from a wheeld that keeps none, or that told no page to reload.
@@ -23,12 +26,13 @@ impl PageMarks {
     }
 
     /// The pages whose mark moved since this was last called: a view held of one is older than its files. `source` names
-    /// the pane a mirror shows. wheeld gives a mirror its source's mark, and one made since the source was acted on, so
-    /// never told itself, loaded what was there then.
+    /// the pane a mirror shows. wheeld gives a mirror its source's mark, and one made since the source was acted on and
+    /// never told itself loaded what was there then.
     pub fn take_behind(&mut self, source: impl Fn(&str) -> Option<String>) -> Vec<String> {
-        let acted = |page: &str| self.acted.get(page).or_else(|| self.acted.get(&source(page)?));
+        let acted = |page: &str| self.acted.get(page).or_else(|| if self.told.contains(page) { None } else { self.acted.get(&source(page)?) });
         let behind = self.known.iter().filter(|(page, mark)| acted(page) != Some(mark)).map(|(page, _)| page.clone()).collect();
         self.acted.clone_from(&self.known);
+        self.told.clear();
         behind
     }
 }
@@ -81,5 +85,22 @@ mod tests {
         m.take_behind(mirror);
         m.listed(&marks(&[("p1", 6), ("m1", 6)]));
         assert_eq!(m.take_behind(mirror), ["m1", "p1"], "both missed one");
+    }
+
+    #[test]
+    fn a_mirror_told_after_its_source_is_behind_too() {
+        let mirror = |page: &str| (page == "m1").then(|| "p1".to_owned());
+        for listed in [marks(&[]), marks(&[("p1", 5)])] {
+            let mut m = PageMarks::default();
+            m.listed(&listed);
+            m.take_behind(mirror);
+            // The mirror is made here, and no `status` has listed it.
+            m.told("p1", 6);
+            assert_eq!(m.take_behind(mirror), ["p1"]);
+            m.told("m1", 6);
+            assert_eq!(m.take_behind(mirror), ["m1"], "it was open when its source reloaded");
+            m.listed(&marks(&[("p1", 6), ("m1", 6)]));
+            assert!(m.take_behind(mirror).is_empty());
+        }
     }
 }

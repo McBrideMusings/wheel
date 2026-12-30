@@ -114,7 +114,8 @@ impl PageReloads {
         self.held.lock().unwrap().marks.get(pane).copied()
     }
 
-    /// Move the mark of each of `pages` and send it, for the page and each of its mirrors. Saved
+    /// Move the mark of each of `pages` and send it, for each of its mirrors and then the page: a client cut off between
+    /// them takes a mirror it was not told of for as new as the page it was. Saved
     /// before it is sent, with whatever else `held` came to hold: no client has a mark a restarted
     /// wheeld does not know, and no digest is kept without the mark it moved.
     fn send(&self, held: &mut Held, pages: &[(&str, &[String])]) {
@@ -126,7 +127,7 @@ impl PageReloads {
         self.save(held);
         for (pane, mirrors) in pages {
             let mark = held.marks[*pane];
-            for pane in std::iter::once(*pane).chain(mirrors.iter().map(String::as_str)) {
+            for pane in mirrors.iter().map(String::as_str).chain(std::iter::once(*pane)) {
                 let _ = self.global.send(ServerMsg::PaneReload { pane: pane.into(), mark });
             }
         }
@@ -210,7 +211,7 @@ mod tests {
         assert_eq!(first.mark("p1"), None);
         first.note("p1", "artifact", "one".into(), &mirrors, Tell::Always);
         let mark = first.mark("p1").unwrap();
-        for id in ["p1", "m1"] {
+        for id in ["m1", "p1"] {
             assert!(matches!(events.try_recv().unwrap(), ServerMsg::PaneReload { pane, mark: m } if pane == id && m == mark));
         }
         first.note("p1", "artifact", "one".into(), &[], Tell::Always);
