@@ -1,4 +1,4 @@
-//! Browser panes, plain web panes (a URL) and artifact pages as WKWebViews made here and put in
+//! Browser panes, artifact pages and the pages a plugin page embeds, as WKWebViews made here and put in
 //! the pane host's slots (wheel-kq6t.2, wheel-kq6t.3, ADR-0056). An artifact's page opens under the
 //! `wheel-page` scheme `page_scheme` answers, in its own website data store (ADR-0048). A browser is an ordinary browser on any http,
 //! https or file page, with the default website data store, so a login survives a relaunch; its
@@ -170,9 +170,9 @@ struct Artifact {
 struct Page {
     view: Retained<WKWebView>,
     delegate: Retained<PageDelegate>,
-    /// A browser's model; None for a web pane.
+    /// A browser's model; None for any other page.
     browser: Option<Browser>,
-    /// An artifact page's; None for a browser or a web pane on a plain URL.
+    /// An artifact page's; None for any other page.
     artifact: Option<Artifact>,
     /// A plugin page's `WebView{url}`: it navigates only to http, https and about, a new window in place.
     embedded: bool,
@@ -202,8 +202,6 @@ pub struct Pages {
     ending: Cell<bool>,
     frames: UnboundedSender<Frame>,
     pages: RefCell<HashMap<String, Page>>,
-    /// The view [`Pages::warm`] made to start the web content process.
-    warm: RefCell<Option<Retained<WKWebView>>>,
     /// What the browsers logged, the last 200 lines, for the check's report.
     logs: RefCell<VecDeque<String>>,
     errors: RefCell<Vec<String>>,
@@ -620,7 +618,6 @@ impl Pages {
             me: me.clone(),
             frames,
             pages: RefCell::default(),
-            warm: RefCell::default(),
             logs: RefCell::default(),
             errors: RefCell::default(),
             waiting: RefCell::default(),
@@ -701,98 +698,63 @@ impl Pages {
         self.pages.borrow().get(pane).is_some_and(|p| p.browser.is_some())
     }
 
-    /// Launch the web content process: a view with a blank page, kept and shown nowhere, so the first
-    /// pane's view finds the process running. Does nothing once done.
-    pub fn warm(&self) {
-        if self.warm.borrow().is_some() {
-            return;
-        }
-        let configuration = unsafe { WKWebViewConfiguration::new(main_thread()) };
-        let view = platform::pane_view(&configuration);
-        unsafe { drop(view.loadHTMLString_baseURL(&NSString::from_str(""), None)) };
-        *self.warm.borrow_mut() = Some(view);
-    }
-
-    /// A browser on `url`, or a web pane on the plain URL `url`, in `slot`. Opening a browser
-    /// again makes `url` its home; opening a web pane again on another URL loads it.
-    /// With `loopback`, the browser reaches the loopback of the machine wheeld runs on through it.
-    /// `server` is the paired wheeld the pane is on, None for the local one: the page's cookies and
-    /// site data are that wheeld's alone, and a view made for another wheeld is never reused.
-    pub fn open(&self, pane: &str, slot: &Slot, browser: bool, url: &str, server: Option<&str>, loopback: Option<&Daemon>) {
-        let again = self.pages.borrow().get(pane).filter(|p| p.artifact.is_none() && !p.embedded && p.server.as_deref() == server).map(|p| (p.browser.is_some(), p.url.clone()));
-        if again.is_none() {
-            self.close(pane);
-        }
-        match again {
-            Some((true, _)) if browser => {
-                if let Some(b) = self.pages.borrow_mut().get_mut(pane).and_then(|p| p.browser.as_mut()) {
-                    b.home = url.to_owned();
-                }
-                return;
-            }
-            Some((false, was)) if !browser => {
-                if was != url {
-                    self.pages.borrow_mut().get_mut(pane).unwrap().url = url.to_owned();
-                    if let (Some(view), Some(target)) = (self.view(pane), url_of(url)) {
-                        unsafe { view.loadRequest(&NSURLRequest::requestWithURL(&target)) };
-                    }
-                }
-                return;
-            }
-            Some(_) => self.close(pane),
-            None => {}
-        }
-        let mtm = main_thread();
+    /// A page's view in `slot`, with its delegate and sound watch, loading nothing yet. `configure` sets what WebKit reads only as it makes the view.
+    fn make(&self, pane: &str, slot: &Slot, server: Option<&str>, url: String, configure: impl FnOnce(&WKWebViewConfiguration, &PageDelegate)) -> Page {
         let delegate = PageDelegate::new(pane, self.me.clone());
-        let configuration = unsafe { WKWebViewConfiguration::new(mtm) };
-        no_popups_unasked(&configuration);
-        keep_apart(&configuration, server);
-        let scheme = loopback.filter(|_| browser).map(|daemon| PageScheme::loopback(pane, daemon.clone(), self.me.clone()));
-        if let Some(scheme) = &scheme {
-            unsafe {
-                configuration.setURLSchemeHandler_forURLScheme(Some(ProtocolObject::from_ref(&**scheme)), &NSString::from_str(loopback::SCHEME));
-                configuration.userContentController().addScriptMessageHandler_name(ProtocolObject::from_ref(&*delegate), &NSString::from_str(cookie_jar::HANDLER));
-            }
-        }
-        if browser {
-            let controller = unsafe { configuration.userContentController() };
-            let script = unsafe {
-                WKUserScript::initWithSource_injectionTime_forMainFrameOnly(
-                    WKUserScript::alloc(mtm),
-                    &NSString::from_str(&console_script()),
-                    WKUserScriptInjectionTime::AtDocumentStart,
-                    false,
-                )
-            };
-            unsafe {
-                controller.addUserScript(&script);
-                controller.addScriptMessageHandler_name(ProtocolObject::from_ref(&*delegate), &NSString::from_str(CONSOLE));
-                controller.addScriptMessageHandler_name(ProtocolObject::from_ref(&*delegate), &NSString::from_str(FRAMES));
-                controller.addUserScript(&WKUserScript::initWithSource_injectionTime_forMainFrameOnly(
-                    WKUserScript::alloc(mtm),
-                    &NSString::from_str(&frames_script()),
-                    WKUserScriptInjectionTime::AtDocumentStart,
-                    false,
-                ));
-            }
-        }
+        let configuration = configuration();
+        configure(&configuration, &delegate);
         let view = platform::pane_view(&configuration);
         unsafe {
             view.setNavigationDelegate(Some(ProtocolObject::from_ref(&*delegate)));
             view.setUIDelegate(Some(ProtocolObject::from_ref(&*delegate)));
-            if browser {
-                view.setAllowsBackForwardNavigationGestures(true);
-                // Shows the pane under Safari's Develop menu.
-                view.setInspectable(true);
-                for key in OBSERVED {
-                    view.addObserver_forKeyPath_options_context(&delegate, &NSString::from_str(key), NSKeyValueObservingOptions::New, std::ptr::null_mut());
-                }
-            }
         }
         self.watch_sound(&view, &delegate);
         view.setFrame(slot.bounds());
         slot.addSubview(&view);
-        let model = browser.then(|| Browser {
+        Page { view, delegate, browser: None, artifact: None, embedded: false, server: server.map(str::to_owned), url, loads: vec![], failures: 0, reloads: 0, lost_at: None, status: None, text: None, subframes: vec![] }
+    }
+
+    fn keep(&self, pane: &str, page: Page) {
+        self.pages.borrow_mut().insert(pane.to_owned(), page);
+    }
+
+    /// A browser on `url` in `slot`. Opening it again makes `url` its home.
+    /// With `loopback`, the browser reaches the loopback of the machine wheeld runs on through it.
+    /// `server` is the paired wheeld the pane is on, None for the local one: the page's cookies and
+    /// site data are that wheeld's alone, and a view made for another wheeld is never reused.
+    pub fn open(&self, pane: &str, slot: &Slot, url: &str, server: Option<&str>, loopback: Option<&Daemon>) {
+        if let Some(page) = self.pages.borrow_mut().get_mut(pane).filter(|p| p.server.as_deref() == server)
+            && let Some(b) = page.browser.as_mut()
+        {
+            b.home = url.to_owned();
+            return;
+        }
+        self.close(pane);
+        let scheme = loopback.map(|daemon| PageScheme::loopback(pane, daemon.clone(), self.me.clone()));
+        let mut page = self.make(pane, slot, server, url.to_owned(), |configuration, delegate| {
+            no_popups_unasked(configuration);
+            keep_apart(configuration, server);
+            let controller = unsafe { configuration.userContentController() };
+            if let Some(scheme) = &scheme {
+                unsafe {
+                    configuration.setURLSchemeHandler_forURLScheme(Some(ProtocolObject::from_ref(&**scheme)), &NSString::from_str(loopback::SCHEME));
+                    controller.addScriptMessageHandler_name(ProtocolObject::from_ref(delegate), &NSString::from_str(cookie_jar::HANDLER));
+                }
+            }
+            for (name, source) in [(CONSOLE, console_script()), (FRAMES, frames_script())] {
+                add_script(&controller, &source, WKUserScriptInjectionTime::AtDocumentStart, false);
+                unsafe { controller.addScriptMessageHandler_name(ProtocolObject::from_ref(delegate), &NSString::from_str(name)) };
+            }
+        });
+        unsafe {
+            page.view.setAllowsBackForwardNavigationGestures(true);
+            // Shows the pane under Safari's Develop menu.
+            page.view.setInspectable(true);
+            for key in OBSERVED {
+                page.view.addObserver_forKeyPath_options_context(&page.delegate, &NSString::from_str(key), NSKeyValueObservingOptions::New, std::ptr::null_mut());
+            }
+        }
+        page.browser = Some(Browser {
             remote: server.is_some(),
             home: url.to_owned(),
             title: String::new(),
@@ -810,14 +772,8 @@ impl Pages {
             granted: None,
             scripts: 0,
         });
-        self.pages
-            .borrow_mut()
-            .insert(pane.to_owned(), Page { view, delegate, browser: model, artifact: None, embedded: false, server: server.map(str::to_owned), url: url.to_owned(), loads: vec![], failures: 0, reloads: 0, lost_at: None, status: None, text: None, subframes: vec![] });
-        if browser {
-            self.go(pane, url);
-        } else if let (Some(view), Some(target)) = (self.view(pane), url_of(url)) {
-            unsafe { view.loadRequest(&NSURLRequest::requestWithURL(&target)) };
-        }
+        self.keep(pane, page);
+        self.go(pane, url);
     }
 
     /// A plugin page's `WebView{url}` in `slot`, as WheelUI's `EmbeddedWebLoader` makes it: a WKWebView
@@ -826,40 +782,16 @@ impl Pages {
         let again = self.pages.borrow().get(key).filter(|p| p.embedded && p.server.as_deref() == server).map(|p| p.url.clone());
         match again {
             Some(was) if was == url => return,
-            Some(_) => {
-                self.pages.borrow_mut().get_mut(key).unwrap().url = url.to_owned();
-                if let (Some(view), Some(target)) = (self.view(key), url_of(url)) {
-                    unsafe { drop(view.loadRequest(&NSURLRequest::requestWithURL(&target))) };
-                }
-                return;
+            Some(_) => self.pages.borrow_mut().get_mut(key).unwrap().url = url.to_owned(),
+            None => {
+                self.close(key);
+                let page = self.make(key, slot, server, url.to_owned(), |configuration, _| keep_apart(configuration, server));
+                self.keep(key, Page { embedded: true, ..page });
             }
-            None => self.close(key),
         }
-        let mtm = main_thread();
-        let delegate = PageDelegate::new(key, self.me.clone());
-        let configuration = unsafe { WKWebViewConfiguration::new(mtm) };
-        keep_apart(&configuration, server);
-        let view = platform::pane_view(&configuration);
-        unsafe {
-            view.setNavigationDelegate(Some(ProtocolObject::from_ref(&*delegate)));
-            view.setUIDelegate(Some(ProtocolObject::from_ref(&*delegate)));
-        }
-        self.watch_sound(&view, &delegate);
-        view.setFrame(slot.bounds());
-        slot.addSubview(&view);
-        self.pages
-            .borrow_mut()
-            .insert(key.to_owned(), Page { view, delegate, browser: None, artifact: None, embedded: true, server: server.map(str::to_owned), url: url.to_owned(), loads: vec![], failures: 0, reloads: 0, lost_at: None, status: None, text: None, subframes: vec![] });
         if let (Some(view), Some(target)) = (self.view(key), url_of(url)) {
             unsafe { drop(view.loadRequest(&NSURLRequest::requestWithURL(&target))) };
         }
-    }
-
-    /// Artifact `name` (`scope` project or machine) of the space at `cwd` in `slot`: its page at
-    /// `wheel-page://pages/artifacts/<pane>/`, fetched from `daemon`.
-    /// Opening the same artifact for the same space again keeps the view.
-    pub fn open_artifact(&self, pane: &str, slot: &Slot, page: &ServedPage, cwd: &str, daemon: &Daemon) {
-        self.open_artifact_page(pane, pane, slot, page, cwd, daemon, false);
     }
 
     /// Artifact `name`'s page `id` under `key`: a web pane's own (`id` its pane id), or a plugin page's
@@ -875,40 +807,23 @@ impl Pages {
             return;
         }
         self.close(pane);
-        let mtm = main_thread();
         let store = artifact_page::store_id(daemon.server.as_deref(), cwd, scope == "machine", name);
-        let configuration = unsafe { WKWebViewConfiguration::new(mtm) };
-        no_popups_unasked(&configuration);
-        use_store(&configuration, &store);
         let scheme = PageScheme::new(pane, id, daemon.clone(), self.me.clone());
-        unsafe { configuration.setURLSchemeHandler_forURLScheme(Some(ProtocolObject::from_ref(&*scheme)), &NSString::from_str(artifact_page::SCHEME)) };
-        let delegate = PageDelegate::new(pane, self.me.clone());
-        if embedded {
-            let controller = unsafe { configuration.userContentController() };
-            let script = unsafe {
-                WKUserScript::initWithSource_injectionTime_forMainFrameOnly(WKUserScript::alloc(mtm), &NSString::from_str(&size_script()), WKUserScriptInjectionTime::AtDocumentEnd, true)
-            };
-            unsafe {
-                controller.addUserScript(&script);
-                controller.addScriptMessageHandler_name(ProtocolObject::from_ref(&*delegate), &NSString::from_str(SIZE));
+        let mut page = self.make(pane, slot, daemon.server.as_deref(), artifact_page::page_url(id, path), |configuration, delegate| {
+            no_popups_unasked(configuration);
+            use_store(configuration, &store);
+            unsafe { configuration.setURLSchemeHandler_forURLScheme(Some(ProtocolObject::from_ref(&*scheme)), &NSString::from_str(artifact_page::SCHEME)) };
+            if embedded {
+                let controller = unsafe { configuration.userContentController() };
+                add_script(&controller, &size_script(), WKUserScriptInjectionTime::AtDocumentEnd, true);
+                unsafe { controller.addScriptMessageHandler_name(ProtocolObject::from_ref(delegate), &NSString::from_str(SIZE)) };
             }
-        }
-        let view = platform::pane_view(&configuration);
-        unsafe {
-            view.setNavigationDelegate(Some(ProtocolObject::from_ref(&*delegate)));
-            view.setUIDelegate(Some(ProtocolObject::from_ref(&*delegate)));
-        }
+        });
         if embedded {
-            platform::make_transparent(&view);
+            platform::make_transparent(&page.view);
         }
-        self.watch_sound(&view, &delegate);
-        view.setFrame(slot.bounds());
-        slot.addSubview(&view);
-        let url = artifact_page::page_url(id, path);
-        self.pages.borrow_mut().insert(
-            pane.to_owned(),
-            Page { view, delegate, browser: None, artifact: Some(Artifact { key, id: id.to_owned(), path: path.clone(), store, scheme }), embedded: false, server: daemon.server.clone(), url: url.clone(), loads: vec![], failures: 0, reloads: 0, lost_at: None, status: None, text: None, subframes: vec![] },
-        );
+        page.artifact = Some(Artifact { key, id: id.to_owned(), path: path.clone(), store, scheme });
+        self.keep(pane, page);
         self.load_page(pane);
     }
 
@@ -964,12 +879,10 @@ impl Pages {
         if has_sound(view) {
             // SAFETY: `close` removes it before the view and its delegate go.
             unsafe { view.addObserver_forKeyPath_options_context(delegate, &NSString::from_str(SOUND), NSKeyValueObservingOptions::New, std::ptr::null_mut()) };
-            let mtm = main_thread();
+            let controller = unsafe { view.configuration().userContentController() };
+            add_script(&controller, &sound_script(), WKUserScriptInjectionTime::AtDocumentStart, false);
             // SAFETY: `close` removes the handler; the script goes with the view's configuration.
             unsafe {
-                let controller = view.configuration().userContentController();
-                let script = WKUserScript::initWithSource_injectionTime_forMainFrameOnly(WKUserScript::alloc(mtm), &NSString::from_str(&sound_script()), WKUserScriptInjectionTime::AtDocumentStart, false);
-                controller.addUserScript(&script);
                 controller.addScriptMessageHandler_name(ProtocolObject::from_ref(delegate), &NSString::from_str(SOUND_LEVEL));
             }
         } else {
@@ -1177,7 +1090,7 @@ impl Pages {
         self.with_browser(pane, |_, b| b.waiting = None);
     }
 
-    /// `pane_reload`: a browser reloads the page it is on, a web pane its URL.
+    /// `pane_reload`: a browser reloads the page it is on, an artifact page loads afresh, an embedded page reloads.
     pub fn reload(&self, pane: &str) -> bool {
         let Some(view) = self.view(pane) else { return false };
         if let Some(page) = self.pages.borrow_mut().get_mut(pane) {
@@ -1902,6 +1815,11 @@ impl Pages {
         self.waiting.borrow_mut().clear();
     }
 
+    /// The page whose view holds the keyboard.
+    pub fn focused(&self, first_responder: Option<&Slot>) -> Option<String> {
+        self.pages.borrow().iter().find(|(_, p)| platform::focused(first_responder, &p.view)).map(|(id, _)| id.clone())
+    }
+
     /// Each page's entry for the pane host's `panes` status (what the check reads), and the window's
     /// own: the snapshots still waiting, the browsers' log lines and the pages' errors.
     pub fn report(&self, first_responder: Option<&Slot>) -> (Map<String, Value>, Value) {
@@ -1934,6 +1852,28 @@ impl Pages {
         let waiting: Vec<String> = self.waiting.borrow().iter().cloned().collect();
         let window = json!({"snapshots_pending": waiting.len(), "snapshots_waiting": waiting, "logs": self.logs.borrow().iter().collect::<Vec<_>>(), "errors": *self.errors.borrow()});
         (panes, window)
+    }
+}
+
+/// A view's configuration in the one process pool every page shares. WebKit sets a pool up on the main thread at its first load, 20 to 50 ms, so a view with a pool of its own holds a frame up that long. Each page still gets its own process.
+#[allow(deprecated)]
+fn configuration() -> Retained<WKWebViewConfiguration> {
+    use objc2_web_kit::WKProcessPool;
+    thread_local!(static POOL: Retained<WKProcessPool> = unsafe { WKProcessPool::new(main_thread()) });
+    let configuration = unsafe { WKWebViewConfiguration::new(main_thread()) };
+    POOL.with(|pool| unsafe { configuration.setProcessPool(pool) });
+    configuration
+}
+
+/// Set WebKit up with one blank load, so the first page a window shows does not wait for it.
+pub fn warm() {
+    let view = platform::pane_view(&configuration());
+    unsafe { drop(view.loadHTMLString_baseURL(&NSString::from_str(""), None)) };
+}
+
+fn add_script(controller: &WKUserContentController, source: &str, at: WKUserScriptInjectionTime, main_frame_only: bool) {
+    unsafe {
+        controller.addUserScript(&WKUserScript::initWithSource_injectionTime_forMainFrameOnly(WKUserScript::alloc(main_thread()), &NSString::from_str(source), at, main_frame_only));
     }
 }
 

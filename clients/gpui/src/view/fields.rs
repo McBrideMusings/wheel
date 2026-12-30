@@ -195,7 +195,7 @@ impl Client {
         });
         // The last field over the panes closed with GPUI still holding the keyboard: a web pane
         // gets it back. A click that already moved it elsewhere is left alone.
-        if closed && !settings && open.is_empty() && self.native.status()["root_focused"] == true
+        if closed && !settings && open.is_empty() && self.native.keyboard().root
             && let Some(pane) = self.focus.current.as_ref().filter(|p| self.native_panes.contains(p))
         {
             self.native.focus(pane);

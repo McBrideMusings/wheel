@@ -29,8 +29,6 @@ pub struct FeedFrame {
 /// which view holds the keyboard, and the check's synthetic pointer. Rects are window points from
 /// the top left.
 pub trait Host {
-    /// The slot view of `pane` as an address, made and added to the window on first ask.
-    fn slot(&self, pane: &str) -> usize;
     fn place(&self, pane: &str, rect: [f64; 4], hidden: bool, holes: &[[f64; 4]], alpha: f64);
     /// The corner radius of each of `pane`'s holes, in the order `place` gave them (0 for a square one); cuts again when it changed.
     fn hole_radii(&self, pane: &str, radii: &[f64]);
@@ -46,8 +44,6 @@ pub trait Host {
     fn focus(&self, pane: &str) -> bool;
     /// Remove `pane`'s slot and whatever is in it.
     fn close(&self, pane: &str);
-    /// The pane or embed whose slot view is at `address`.
-    fn slot_owner(&self, address: usize) -> Option<String>;
     /// Drop every slot and the press monitor: the window is closing.
     fn detach(&self);
     /// Hide every slot, give the keyboard back to the window's view and claim no keys: the window
@@ -64,21 +60,18 @@ pub trait Host {
     /// The window's keyboard and visibility (`root_focused`, `held_slot`, `first_responder`,
     /// `key_window`, `visible`, `app_active`, `native_subviews`), with `panes` empty for [`Native`] to fill.
     fn window_status(&self) -> Value;
+    /// Where the keyboard is.
+    fn keyboard(&self) -> Keyboard;
     /// A synthesized pointer event sent to the view under `point`, as AppKit routes one; the class of the view it reached.
     fn mouse(&self, mouse: &Mouse) -> Option<String>;
     /// The class of the view under `point` and the pane whose slot holds it.
     fn hit(&self, point: [f64; 2]) -> (Option<String>, Option<String>);
     /// Each slot's facts by pane (`frame_top`, `hidden`, `alpha`, `masked`, `holes`, `mask_rects`) and the overlay's rect.
     fn facts(&self) -> (serde_json::Map<String, Value>, Option<[f64; 4]>);
-    /// Show a browser on `url` (`browser`), else a web pane on the plain URL `url`, in `pane`'s
-    /// slot. Opening a browser again makes `url` its home; a web pane again on another URL loads it.
-    /// `server` is the paired wheeld the pane is on, None for this machine's: its cookies and site
-    /// data are kept apart, and a file page names a path this Mac lacks.
-    fn open_page(&self, pane: &str, browser: bool, url: &str, server: Option<&str>);
-    /// Start the web content process before the first page needs it (a page's first view otherwise waits for the process to launch).
-    fn warm_web(&self);
-    /// Drop `pane`'s browser or web page, keeping its slot.
-    fn close_page(&self, pane: &str);
+    /// Show a browser on `url` in `pane`'s slot; opening it again makes `url` its home. `server` is the
+    /// paired wheeld the pane is on, None for this machine's: its cookies and site data are kept apart,
+    /// and a file page names a path this Mac lacks.
+    fn open_browser(&self, pane: &str, url: &str, server: Option<&str>);
     /// Show artifact `name` (`scope`) of the space at `cwd` in `pane`'s slot, fetched from `daemon`.
     fn open_artifact(&self, pane: &str, page: &crate::layout::ServedPage, cwd: &str, daemon: &Daemon);
     /// Show `what` in the slot under `key`, a plugin page's embed (`<host pane>#<node>`). Opening the
@@ -126,6 +119,17 @@ pub trait Host {
     /// The pane holding the keyboard in this window (None while the window is not the focused one):
     /// game controllers drive only the video stream in that pane.
     fn stream_focus(&self, pane: Option<&str>);
+}
+
+/// Where a window's keyboard is.
+#[derive(Default)]
+pub struct Keyboard {
+    /// GPUI's own view holds it.
+    pub root: bool,
+    /// The pane or embed whose page holds it.
+    pub page: Option<String>,
+    /// The pane or embed whose slot held it before the last routed key.
+    pub before_key: Option<String>,
 }
 
 /// One embed slot's picture for a plugin pane's `pane shot`: where the slot lies and the parts of it
@@ -201,12 +205,6 @@ pub struct Daemon {
 }
 
 impl Daemon {
-    /// The wheeld whose socket is at `ws` (its token in the query), trusted by `pin`.
-    pub fn of(ws: &str, pin: Option<&str>, server: Option<&str>) -> Self {
-        let token = crate::artifact_page::daemon_of(ws).map(|(_, t)| t).unwrap_or_default();
-        Daemon { ws: ws.to_owned(), token, pin: pin.map(str::to_owned), server: server.map(str::to_owned) }
-    }
-
     /// `GET /file` there. Blocks until answered.
     pub fn fetch(&self, ask: &wheel_proto::fetch::Ask) -> Result<wheel_proto::fetch::Reply, String> {
         crate::daemon::fetch(&self.ws, self.pin.as_deref(), &self.token, ask)
@@ -304,9 +302,6 @@ impl Native {
     fn host(&self) -> Option<Rc<dyn Host>> {
         self.host.borrow().clone()
     }
-    fn slot(&self, pane: &str) -> usize {
-        self.host().map_or(0, |h| h.slot(pane))
-    }
     /// The window's content view, null before `set_host` and after `detach`.
     pub fn ns_view(&self) -> *mut c_void {
         self.ns_view.get() as *mut c_void
@@ -345,44 +340,8 @@ impl Native {
                 let (class, pane) = h.hit(point);
                 json!({"class": class.unwrap_or_else(|| "nil".into()), "pane": pane})
             }
-            (Some("open"), Some(h)) => {
-                let pane = value["pane"].as_str().unwrap_or_default();
-                let browser = value["kind"] == "browser";
-                if browser || (value["kind"] == "web" && value["artifact"].is_null()) {
-                    h.open_page(pane, browser, value["url"].as_str().unwrap_or(if browser { "about:blank" } else { "" }), value["server"].as_str());
-                    return self.status();
-                }
-                if value["kind"] == "web" {
-                    let text = |k: &str| value[k].as_str().unwrap_or_default().to_owned();
-                    let page = crate::layout::ServedPage { name: text("artifact"), scope: text("scope"), path: text("path") };
-                    h.open_artifact(pane, &page, &text("cwd"), &Daemon::of(&text("ws"), value["pin"].as_str(), value["server"].as_str()));
-                    return self.status();
-                }
-                h.close_page(pane);
-                self.status()
-            }
-            (Some("close"), Some(h)) => {
-                h.close_page(value["pane"].as_str().unwrap_or_default());
-                self.status()
-            }
-            (Some("browser"), Some(h)) => {
-                h.browser(value["pane"].as_str().unwrap_or_default(), value["action"].as_str().unwrap_or_default(), &value);
-                self.status()
-            }
-            (Some("reload"), Some(h)) => {
-                h.reload(value["pane"].as_str().unwrap_or_default());
-                self.status()
-            }
-            (Some("inspect"), Some(h)) => {
-                h.inspect(value["id"].as_u64().unwrap_or_default(), value["pane"].as_str().unwrap_or_default(), value["action"].as_str().unwrap_or_default(), value["arg"].as_str());
-                self.status()
-            }
             (Some("snapshot"), Some(h)) => {
                 h.snapshot(value["directory"].as_str().unwrap_or_default());
-                self.status()
-            }
-            (Some("keymap"), Some(h)) => {
-                h.keymap(serde_json::from_value(value["chords"].clone()).unwrap_or_default());
                 self.status()
             }
             (Some("post_key"), Some(h)) => h.post_key(&value),
@@ -391,13 +350,9 @@ impl Native {
             (_, None) => json!({}),
         }
     }
-    /// The window's status with the host's pages and each pane's slot facts and the overlay folded in, where it lists panes,
-    /// and the pane whose slot held the keyboard before the last routed key as `held_before_key`.
+    /// The window's status with the host's pages and each pane's slot facts and the overlay folded in, where it lists panes.
     fn with_facts(&self, mut reply: Value) -> Value {
         let Some(host) = self.host() else { return reply };
-        if let Some(address) = reply.get("held_slot").and_then(Value::as_u64) {
-            reply["held_before_key"] = json!(host.slot_owner(address as usize).unwrap_or_default());
-        }
         if let Some(panes) = reply.get_mut("panes").and_then(Value::as_object_mut) {
             let (pages, own) = host.pages();
             panes.extend(pages);
@@ -424,37 +379,35 @@ impl Native {
     pub fn status(&self) -> Value {
         self.call(json!({"op":"status"}))
     }
-    /// Show the page at `url` in a WKWebView for `pane`; opening it again with a new URL navigates.
-    pub fn open_web(&self, pane: &str, url: &str) {
-        self.call(json!({"op":"open","pane":pane,"kind":"web","url":url,"slot":self.slot(pane)}));
+    /// Where the keyboard is; nowhere without a host.
+    pub fn keyboard(&self) -> Keyboard {
+        self.host().map(|h| h.keyboard()).unwrap_or_default()
+    }
+    pub fn keymap(&self, chords: Vec<String>) {
+        if let Some(h) = self.host() {
+            h.keymap(chords);
+        }
     }
     /// Show the page wheeld serves for `pane`, an artifact's or a plugin's: its page in a WKWebView under the client's own `wheel-page` scheme, fetched from `daemon` and kept in the store of the
     /// artifact in the space at `cwd`.
-    pub fn open_artifact(&self, pane: &str, page: &crate::layout::ServedPage, space: Option<&str>, cwd: &str, daemon: &Daemon) {
-        self.call(json!({"op":"open","pane":pane,"kind":"web","artifact":page.name,"scope":page.scope,"path":page.path,"space":space,"cwd":cwd,"ws":daemon.ws,"pin":daemon.pin,"server":daemon.server,"slot":self.slot(pane)}));
-    }
-    /// Start the web content process now, so the first browser or web pane a space shows does not wait for it. Asking again does nothing.
-    pub fn warm_web(&self) {
+    pub fn open_artifact(&self, pane: &str, page: &crate::layout::ServedPage, cwd: &str, daemon: &Daemon) {
         if let Some(h) = self.host() {
-            h.warm_web();
+            h.open_artifact(pane, page, cwd, daemon);
         }
     }
-    /// Show a browser pane on `url` (ADR-0005), made by the window's host. `server` is the paired
-    /// wheeld the pane is on, None for this machine's: its cookies and site data are kept apart,
-    /// and a file page names a path this Mac does not have. Opening it again makes `url` the
-    /// pane's home.
+    /// Show a browser pane on `url` ([`Host::open_browser`], ADR-0005).
     pub fn open_browser(&self, pane: &str, url: &str, server: Option<&str>) {
-        self.call(json!({"op":"open","pane":pane,"kind":"browser","url":url,"server":server,"slot":self.slot(pane)}));
+        if let Some(h) = self.host() {
+            h.open_browser(pane, url, server);
+        }
     }
     /// One of a browser pane's actions: `back`, `forward`, `reload`, `stop`, `clear_failure`,
     /// `go_home`, `open` (with `text`), `opened` and `home_is` (with `url`), `refused` (with `text` and
     /// `message`).
     pub fn browser(&self, pane: &str, action: &str, fields: Value) {
-        let mut value = json!({"op":"browser","pane":pane,"action":action});
-        if let (Some(into), Some(from)) = (value.as_object_mut(), fields.as_object()) {
-            into.extend(from.iter().map(|(k, v)| (k.clone(), v.clone())));
+        if let Some(h) = self.host() {
+            h.browser(pane, action, &fields);
         }
-        self.call(value);
     }
     /// wheeld's `render_pane` `id` of a pane whose slot holds a WKWebView, answered through a frame;
     /// false when it holds none.
@@ -491,11 +444,15 @@ impl Native {
     }
     /// wheeld's `inspect_pane` `id`: the host runs `action` on `pane`'s browser page (or, for `open`, sends the browser to the page `arg`) and answers through a frame.
     pub fn inspect(&self, id: u64, pane: &str, action: &str, arg: Option<&str>) {
-        self.call(json!({"op":"inspect","id":id,"pane":pane,"action":action,"arg":arg}));
+        if let Some(h) = self.host() {
+            h.inspect(id, pane, action, arg);
+        }
     }
     /// `pane_reload`: open `pane`'s artifact page again or reload its browser's page.
     pub fn reload(&self, pane: &str) {
-        self.call(json!({"op":"reload","pane":pane}));
+        if let Some(h) = self.host() {
+            h.reload(pane);
+        }
     }
     /// Put `pane`'s view on `rect` (x, y, w, h in window points, top-left origin), with `holes`
     /// (the same coordinates) cut out of it: the cards drawn over it. `alpha` is how opaque it draws.

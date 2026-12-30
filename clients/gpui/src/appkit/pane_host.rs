@@ -1,5 +1,5 @@
 //! The native pane host of one window (wheel-kq6t.1): a slot view per native pane, a subview of
-//! GPUI's content view that holds the pane's content: a browser or a plain web page made here
+//! GPUI's content view that holds the pane's content: a browser made here
 //! (`web.rs`), or what the pane host adds (an artifact page, a plugin view). Here each slot is placed,
 //! hidden, faded and masked around the cards and the overlay drawn over it, given the keyboard,
 //! and reached by the check's synthetic pointer. A plugin page's `WebView` and `Map` get slots of
@@ -28,7 +28,7 @@ use std::{
     ptr::NonNull,
     rc::Rc,
 };
-use wheel_gpui_core::native::{BrowserEvent, EmbedPicture, Embedded, FeedFrame, Frame, Host, Mouse, MouseKind, PictureSource, Pixels, StreamTouch};
+use wheel_gpui_core::native::{BrowserEvent, EmbedPicture, Embedded, FeedFrame, Frame, Host, Keyboard, Mouse, MouseKind, PictureSource, Pixels, StreamTouch};
 
 /// A page's `ui.Map` in its slot: where it was asked to look (latitude, longitude, span), whether
 /// it has looked there yet, and the markers it shows.
@@ -228,7 +228,7 @@ pub struct PaneHost {
     mouse_number: Cell<isize>,
     press_monitor: RefCell<Option<Retained<AnyObject>>>,
     scroll_monitor: RefCell<Option<Retained<AnyObject>>>,
-    /// The browsers and plain web pages in this window's slots.
+    /// The web pages in this window's slots.
     pages: Rc<Pages>,
     /// The videos pages embed, by slot key.
     videos: RefCell<HashMap<String, VideoEmbed>>,
@@ -243,6 +243,25 @@ pub struct PaneHost {
 }
 
 impl PaneHost {
+    /// The pane or embed whose slot view is at `address`.
+    fn slot_owner(&self, address: usize) -> Option<String> {
+        self.slots.borrow().iter().find(|(_, s)| Retained::as_ptr(s) as usize == address).map(|(id, _)| id.clone())
+    }
+
+    /// The slot view of `pane`, made and added to the window on first ask.
+    fn slot(&self, pane: &str) -> Retained<Slot> {
+        self.slots.borrow_mut().entry(pane.to_owned()).or_insert_with(|| {
+            let slot = Slot::new();
+            slot.ivars().shielded.set(self.shielded.get());
+            self.root.addSubview(&slot);
+            slot
+        }).clone()
+    }
+
+    fn first_responder(&self) -> Option<Retained<NSView>> {
+        self.root.window()?.firstResponder()?.downcast().ok()
+    }
+
     /// The host of GPUI's content view `root`; a press in a slot goes to `frames`. a `hidden` window is
     /// deaf to the pointer.
     pub fn new(root: *mut c_void, frames: UnboundedSender<Frame>, hidden: bool) -> Rc<Self> {
@@ -369,17 +388,6 @@ fn class_name(view: &NSView) -> String {
 }
 
 impl Host for PaneHost {
-    fn slot(&self, pane: &str) -> usize {
-        let mut slots = self.slots.borrow_mut();
-        let slot = slots.entry(pane.to_owned()).or_insert_with(|| {
-            let slot = Slot::new();
-            slot.ivars().shielded.set(self.shielded.get());
-            self.root.addSubview(&slot);
-            slot
-        });
-        Retained::as_ptr(slot) as usize
-    }
-
     fn place(&self, pane: &str, rect: [f64; 4], hidden: bool, holes: &[[f64; 4]], alpha: f64) {
         let Some(slot) = self.slots.borrow().get(pane).cloned() else { return };
         slot.setHidden(hidden);
@@ -469,10 +477,6 @@ impl Host for PaneHost {
         }
         self.keys.keymap([]);
         self.overlay.set(None);
-    }
-
-    fn slot_owner(&self, address: usize) -> Option<String> {
-        self.slots.borrow().iter().find(|(_, s)| Retained::as_ptr(s) as usize == address).map(|(id, _)| id.clone())
     }
 
     fn detach(&self) {
@@ -594,29 +598,18 @@ impl Host for PaneHost {
         (panes, self.overlay.get().map(top))
     }
 
-    fn open_page(&self, pane: &str, browser: bool, url: &str, server: Option<&str>) {
-        self.slot(pane);
-        let Some(slot) = self.slots.borrow().get(pane).cloned() else { return };
-        self.pages.open(pane, &slot, browser, url, server, None);
+    fn open_browser(&self, pane: &str, url: &str, server: Option<&str>) {
+        let slot = self.slot(pane);
+        self.pages.open(pane, &slot, url, server, None);
     }
 
     fn open_artifact(&self, pane: &str, page: &wheel_gpui_core::layout::ServedPage, cwd: &str, daemon: &wheel_gpui_core::native::Daemon) {
-        self.slot(pane);
-        let Some(slot) = self.slots.borrow().get(pane).cloned() else { return };
-        self.pages.open_artifact(pane, &slot, page, cwd, daemon);
-    }
-
-    fn warm_web(&self) {
-        self.pages.warm();
-    }
-
-    fn close_page(&self, pane: &str) {
-        self.pages.close(pane);
+        let slot = self.slot(pane);
+        self.pages.open_artifact_page(pane, pane, &slot, page, cwd, daemon, false);
     }
 
     fn open_embed(&self, key: &str, what: &Embedded) {
-        self.slot(key);
-        let Some(slot) = self.slots.borrow().get(key).cloned() else { return };
+        let slot = self.slot(key);
         if !matches!(what, Embedded::Map { .. })
             && let Some(map) = self.maps.borrow_mut().remove(key)
         {
@@ -836,8 +829,16 @@ impl Host for PaneHost {
     }
 
     fn pages(&self) -> (Map<String, Value>, Value) {
-        let responder = self.root.window().and_then(|w| w.firstResponder()).and_then(|r| r.downcast::<NSView>().ok());
-        self.pages.report(responder.as_deref())
+        self.pages.report(self.first_responder().as_deref())
+    }
+
+    fn keyboard(&self) -> Keyboard {
+        let responder = self.first_responder();
+        Keyboard {
+            root: self.keys.root_focused(),
+            page: self.pages.focused(responder.as_deref()),
+            before_key: self.keys.held_slot().and_then(|address| self.slot_owner(address)),
+        }
     }
 
     fn stream_touch(&self, key: &str, touch: &StreamTouch) -> bool {

@@ -196,7 +196,7 @@ impl Client {
         let mut chords: Vec<String> = self.keymap.chords.iter().filter(|(id, _)| self.enabled(id, true)).map(|(_, c)| c.text()).collect();
         chords.sort();
         if chords != self.routed {
-            self.native.call(serde_json::json!({"op": "keymap", "chords": chords}));
+            self.native.keymap(chords.clone());
             self.routed = chords;
         }
     }
@@ -209,7 +209,7 @@ impl Client {
         }
         // A key that reached the GPUI view from a native pane (the pane host routed it) runs its
         // action and, unless the action moved the keyboard, gives the pane its keyboard back.
-        let held = self.native.status()["held_before_key"].as_str().filter(|h| !h.is_empty()).map(str::to_owned);
+        let held = self.native.keyboard().before_key;
         let before = (self.focus.current.clone(), self.space_id.clone());
         if id == "dictate" {
             self.talk_press(k);

@@ -10,7 +10,7 @@ mod platform;
 #[cfg(target_os = "macos")]
 mod popup;
 
-pub use pages::{Pages, shot_page, snapshot_image, snapshot_now};
+pub use pages::{warm, Pages, shot_page, snapshot_image, snapshot_now};
 pub use platform::{Image, Slot, WKWebView, cached_png, image_png};
 #[cfg(target_os = "macos")]
 pub use platform::{Pointer, feed_key, feed_pointer, is_sent_to_page};

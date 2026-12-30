@@ -214,7 +214,7 @@ pub fn apply() {
             Want::Browser { home, .. } if was.is_some_and(|w| w.same_view(want)) => pages.browser(key, "home_is", &json!({"url": home})),
             Want::Browser { home, daemon } => {
                 log::info!("wheel-ios: browser page {key} opened");
-                pages.open(key, &slot, true, home, daemon.server.as_deref(), Some(daemon));
+                pages.open(key, &slot, home, daemon.server.as_deref(), Some(daemon));
             }
             Want::Artifact { served, cwd, daemon, page } => {
                 log::info!("wheel-ios: web page {key} opened on {}/{}", served.scope, served.name);

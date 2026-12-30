@@ -64,6 +64,7 @@ fn main() -> Result<()> {
             if let (Some(debug), Some(window)) = (debug, windows.last()) {
                 wheel_gpui::serve_debug(cx, *window, debug);
             }
+            cx.spawn(async |_| wheel_webkit::warm()).detach();
             Ok(())
         })();
         if let Err(error) = result {

@@ -16,7 +16,7 @@ pub const SLOW_FRAME_MS: f64 = 20.;
 /// A space switch this long, press to the frame that draws the space, is noticed.
 pub const SLOW_SWITCH_MS: f64 = 100.;
 
-/// A WKWebView costs the main thread 25 to 110 ms to make, so a frame makes one native view and the next frame the next.
+/// A native view costs the main thread 2 to 20 ms to make, so a frame makes one and the next frame the next.
 #[derive(Default)]
 pub struct ViewBudget {
     made: bool,
@@ -25,11 +25,6 @@ pub struct ViewBudget {
 }
 
 impl ViewBudget {
-    /// A frame's budget: spent already in the frame that started the web content process.
-    pub fn after(warmed: bool) -> Self {
-        ViewBudget { made: warmed, waiting: false }
-    }
-
     /// Whether this frame may make another view. A view the window may not make (`allowed` false)
     /// takes no turn and waits for nothing; one that is allowed but comes second asks for another frame.
     pub fn take(&mut self, allowed: bool) -> bool {
@@ -328,9 +323,6 @@ mod tests {
         // The frame it asked for starts a fresh budget.
         let mut next = ViewBudget::default();
         assert!(next.take(true) && !next.waiting);
-        // The frame that warmed the web process makes none and asks for the next.
-        let mut warming = ViewBudget::after(true);
-        assert!(!warming.take(true) && warming.waiting);
     }
 
     #[test]
