@@ -110,7 +110,7 @@ private struct AgentViewRow: View {
                         .background(Racks.Tone.needsYou.color.opacity(0.16), in: Circle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Request from \(row.agent)")
+                .accessibilityLabel("Request from \(card.title)")
                 .accessibilityIdentifier("request \(row.agent)")
             }
         }

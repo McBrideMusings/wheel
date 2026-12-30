@@ -7,6 +7,8 @@ import WheelUI
 /// folder, then Deny, Allow and Always allow, and the rule Always allow would add.
 struct RequestSheet: View {
     let perm: PermInfo
+    /// The asking agent's pane name.
+    let name: String
     var mcp: McpCard? = nil
     var logo: (String) async -> UIImage? = { _ in nil }
     let answer: (PermInfo, String) -> Void
@@ -16,7 +18,7 @@ struct RequestSheet: View {
             VStack(alignment: .leading, spacing: Racks.Space.gapLarge) {
                 HStack(spacing: Racks.Space.gapSmall) {
                     Circle().fill(Racks.Tone.needsYou.color).frame(width: Racks.Chat.permissionDot, height: Racks.Chat.permissionDot)
-                    Text(perm.subagent.map { "\(perm.agent), \($0)" } ?? perm.agent)
+                    Text(perm.subagent.map { "\(name), \($0)" } ?? name)
                         .font(.system(size: Racks.TypeRole.sectionHeader.size, weight: .semibold))
                         .foregroundStyle(Racks.Tone.needsYou.color)
                 }

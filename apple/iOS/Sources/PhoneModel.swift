@@ -2552,6 +2552,11 @@ final class PhoneModel {
         spaces.first { $0.allPanes.contains { $0.id == pane } }.map { pageName(pane, in: $0) } ?? pane
     }
 
+    /// The name of the pane `agent` runs in; `agent` itself when it names no agent pane.
+    func askerName(_ agent: String) -> String {
+        paneTitle(ChatLinks.place(ofAgent: agent, in: spaces)?.pane ?? agent)
+    }
+
     /// The name `pane`'s page header draws, which its Pane info sheet repeats.
     func headerTitle(_ pane: String) -> String {
         switch kind(ofPane: pane) {

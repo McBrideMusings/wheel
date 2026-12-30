@@ -146,6 +146,8 @@ final class ChatR3UITests: XCTestCase {
         card.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.5)).tap()
         XCTAssertTrue(app.descendants(matching: .any)["request sheet"].waitForExistence(timeout: 5), "a tap on the strip opens the request")
         shot("permission-sheet")
+        // The request is described, so a subagent asked: "<pane name>, <subagent>".
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "\(title), ")).firstMatch.exists, "the sheet names the pane that asks")
         app.swipeDown(velocity: .fast)
         XCTAssertTrue(waitGone(app.descendants(matching: .any)["request sheet"]), "the sheet closes")
         XCTAssertTrue(card.exists, "the request still waits")
