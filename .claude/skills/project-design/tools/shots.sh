@@ -12,7 +12,8 @@
 #            pane, and there with its code block's wrap button on), subagents and
 #            subagents-limited (the line above the composer, the corner list beside a limited conversation), subagents-done and
 #            subagents-done-limited (both once every one has finished), steps (three of six done while a turn runs), steps-open (all six),
-#            steps-long (fourteen long ones, opened), steps-idle (no turn running), steps-tasks (over the task strip and the subagents' line), steps-done, working, request,
+#            steps-long (fourteen long ones, opened), steps-idle (no turn running), steps-tasks (over the task strip and the subagents' line), steps-done, working, request, request-long, request-short,
+#            request-expanded,
 #            pane-chip (a sent message and the draft under it, each naming a pane)
 #
 # Runs its own daemon and the GPUI app from `python3 clients/gpui/tools/build.py` (project-verify's mac-lib.sh),
@@ -24,7 +25,7 @@ source "$VERIFY_TOOLS/lib.sh"
 SHOTS="${WHEEL_SHOTS:-/private/tmp/claude/wheel/shots}"
 mkdir -p "$SHOTS"
 
-ALL="window:no-spaces window:empty-pane window:grid window:sidebar-open window:sidebar-sessions window:add-host window:add-host-error window:add-host-code chat:empty chat:finished chat:markdown chat:tags chat:tags-limited chat:tags-narrow chat:tags-wrapped chat:subagents chat:subagents-limited chat:subagents-done chat:subagents-done-limited chat:steps chat:steps-open chat:steps-long chat:steps-idle chat:steps-tasks chat:steps-done chat:working chat:request chat:pane-chip"
+ALL="window:no-spaces window:empty-pane window:grid window:sidebar-open window:sidebar-sessions window:add-host window:add-host-error window:add-host-code chat:empty chat:finished chat:markdown chat:tags chat:tags-limited chat:tags-narrow chat:tags-wrapped chat:subagents chat:subagents-limited chat:subagents-done chat:subagents-done-limited chat:steps chat:steps-open chat:steps-long chat:steps-idle chat:steps-tasks chat:steps-done chat:working chat:request chat:request-long chat:request-short chat:request-expanded chat:pane-chip"
 want=()
 if [ $# -eq 0 ]; then want=($ALL); else
   for a in "$@"; do
@@ -92,6 +93,8 @@ setup() {
                    bg w agent send "$p" "work slowly 600" >/dev/null 2>&1; FOCUS="$s" ;;
     chat:request)  s="$(w space new --dir "$d")"; p="$(pane_of "$s")"; w pane start "$p" agent >/dev/null
                    bg w agent send "$p" "permission please" >/dev/null 2>&1; FOCUS="$s" ;;
+    chat:request-long|chat:request-short|chat:request-expanded) s="$(w space new --dir "$d")"; p="$(pane_of "$s")"; w pane start "$p" agent >/dev/null
+                   bg w agent send "$p" "permission described long" >/dev/null 2>&1; FOCUS="$s" ;;
   esac
 }
 
@@ -113,6 +116,8 @@ for state in "${want[@]}"; do
     chat:tags|chat:tags-limited|chat:tags-narrow|chat:tags-wrapped) app_post "/window/size?w=1360&h=1250" >/dev/null ;;
     chat:subagents|chat:subagents-limited|chat:subagents-done|chat:subagents-done-limited) app_post "/window/size?w=1360&h=800" >/dev/null ;;
     chat:steps*) app_post "/window/size?w=760&h=620" >/dev/null ;;
+    chat:request-long) app_post "/window/size?w=900&h=800" >/dev/null ;;
+    chat:request-short|chat:request-expanded) app_post "/window/size?w=640&h=460" >/dev/null ;;
   esac
   sleep 2
   # The step list, pressed where the app says its first line is.
@@ -120,6 +125,11 @@ for state in "${want[@]}"; do
     at="$(st '[.. | .steps? | select(.at?)][0].at | "x=\(.[0])&y=\(.[1])"')"
     app_post "/pane/click?$at" >/dev/null; sleep 1
     [ "$(st '[.. | .steps? | select(.at?)][0].open')" = true ] || { echo "shots.sh: the step list at $at did not open" >&2; FAIL=$((FAIL + 1)); }
+  fi
+  if [ "$state" = chat:request-expanded ]; then
+    at="$(st '[.. | .perm_card? | objects | .expand | select(.)][0] | "x=\(.[0] + .[2] / 2)&y=\(.[1] + .[3] / 2)"')"
+    app_post "/pane/click?$at" >/dev/null; sleep 1
+    [ "$(st '[.. | .perm_card? | objects][0].expanded')" = true ] || { echo "shots.sh: the expand button at $at did not open the request" >&2; FAIL=$((FAIL + 1)); }
   fi
   # Picked from the `@` list and typed on, sent once, then left in the composer.
   if [ "$state" = chat:pane-chip ]; then
@@ -142,6 +152,19 @@ for state in "${want[@]}"; do
   fi
   out="$SHOTS/${state%%:*}-${state#*:}.png"
   app_post "/window/snapshot?path=$out" >/dev/null
+  # The covered composer: typing shows it with the text kept; Return over a draft shows it and sends nothing.
+  if [ "$state" = chat:request-expanded ]; then
+    card() { st '[.. | .perm_card? | objects][0]'; }
+    a="$(w space ls | jq -r --arg s "$FOCUS" '[.spaces[] | select(.id==$s) | .root | .. | objects | .agent? // empty] | first')"
+    app_post "/agent/focus?agent=$a" >/dev/null; app_post "/type?text=hold" >/dev/null; sleep 1
+    [ "$(card | jq .expanded)" = false ] || { echo "shots.sh: typing did not shut the card" >&2; FAIL=$((FAIL + 1)); }
+    at="$(card | jq -r '.expand | "x=\(.[0] + .[2] / 2)&y=\(.[1] + .[3] / 2)"')"
+    app_post "/pane/click?$at" >/dev/null; sleep 1
+    [ "$(card | jq .expanded)" = true ] || { echo "shots.sh: the card did not open over a draft" >&2; FAIL=$((FAIL + 1)); }
+    app_post "/agent/focus?agent=$a" >/dev/null; app_key enter >/dev/null; sleep 1
+    [ "$(card | jq .expanded)" = false ] && [ "$(w perm list | jq length)" = 1 ] || { echo "shots.sh: Return over a covered draft sent or answered" >&2; FAIL=$((FAIL + 1)); }
+    app_post "/window/snapshot?path=$SHOTS/chat-request-collapsed.png" >/dev/null
+  fi
   if [ -s "$out" ]; then echo "$out"; else echo "shots.sh: no snapshot for $state" >&2; FAIL=$((FAIL + 1)); fi
   app_post "/rename?kind=server&action=cancel" >/dev/null 2>&1 || true
   for s in $(w space ls | jq -r '.spaces[].id'); do w space close "$s" >/dev/null 2>&1 || true; done

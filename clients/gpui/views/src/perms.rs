@@ -4,21 +4,27 @@ use crate::chat::Press;
 use gpui::{AnyElement, App, FontWeight, InteractiveElement as _, IntoElement, MouseButton, ParentElement, StatefulInteractiveElement as _, Styled, Window, div, prelude::FluentBuilder as _, px, rgb, rgba, img, ObjectFit, StyledImage as _};
 use std::rc::Rc;
 use std::sync::Arc;
-use wheel_gpui_core::perms::{self, ANSWER_GAP, ANSWER_PAD, GAP, HEADER, Hands, LINE, Look, MARGIN, MCP_ACTION, MCP_GAP, MCP_LINE, MCP_NAME, MCP_PAD, MCP_SUB, MCP_TILE, McpBlock, PADDING, TOUCH_GAP, ToolLine};
+use wheel_gpui_core::perms::{self, ANSWER_GAP, ANSWER_PAD, CODE_SIDE, GAP, HEADER, Hands, LINE, Look, MARGIN, MCP_ACTION, MCP_GAP, MCP_LINE, MCP_NAME, MCP_PAD, MCP_SUB, MCP_TILE, McpBlock, PADDING, TOUCH_GAP, ToolLine};
 use wheel_gpui_core::racks::*;
 use wheel_plugin_view::tooltip::tip;
 use wheel_proto::{PermInfo, PermOption};
 
 const CARD_RADIUS: f32 = 24.;
-/// The command block's corner radius and side padding.
+/// The command block's corner radius.
 const CODE_RADIUS: f32 = 12.;
-const CODE_SIDE: f32 = 12.;
 /// The mono size of the command block.
 const CODE_TEXT: f32 = 13.;
 const DOT: f32 = 8.;
 
 /// Sends option `choice` for request `id`.
 pub type Answer = Rc<dyn Fn(&str, &str, &mut Window, &mut App)>;
+
+/// The header's button that opens the card over the composer, and shuts it again.
+pub struct Expand {
+    pub open: bool,
+    pub press: Press,
+    pub icon: Option<AnyElement>,
+}
 
 /// One card's request and how it is drawn.
 pub struct PermCard<'a> {
@@ -37,7 +43,10 @@ pub struct PermCard<'a> {
     pub foreign: Option<&'a str>,
     /// The card's height, its margin included (`perms::fitted`).
     pub height: f32,
+    /// The card's width, which its text wraps to.
+    pub width: f32,
     pub hands: Hands,
+    pub expand: Option<Expand>,
     /// A touch row's ••• is open, its lasting allowances shown above the row; `toggle_more` opens and shuts it.
     pub more: bool,
     pub toggle_more: Option<Press>,
@@ -51,6 +60,12 @@ pub struct PermCard<'a> {
 /// One line of the card, exactly `LINE` tall, cut with `…` when it is too wide.
 fn line(text: &str, color: u32) -> gpui::Div {
     div().h(px(LINE)).line_height(px(LINE)).truncate().text_color(rgb(color)).child(text.to_owned())
+}
+
+/// A line of the request itself. `perms` wraps by a mono estimate, so one drawn wider (capitals in
+/// the system font, emoji) wraps again instead of ending in an ellipsis.
+fn whole(text: &str, color: u32) -> gpui::Div {
+    div().min_h(px(LINE)).line_height(px(LINE)).text_color(rgb(color)).child(text.to_owned())
 }
 
 /// An MCP call: the logo beside the action and where the server is, then a row per argument.
@@ -102,7 +117,7 @@ pub fn perm_card(c: PermCard) -> gpui::Div {
         let help = perms::help(option, perm, c.keys);
         let refusal = option.kind.starts_with("reject");
         let (bg, fg) = if prominent { (Some(ACCENT), ON_ACCENT) } else if refusal || tall || touch { (Some(SURFACE_RAISED), TEXT_PRIMARY) } else { (None, TEXT_SECONDARY) };
-        let mut b = div()
+        let b = div()
             .id(gpui::ElementId::Name(format!("perm-{}-{}", perm.id, option.id).into()))
             .relative()
             .cursor_pointer()
@@ -115,11 +130,10 @@ pub fn perm_card(c: PermCard) -> gpui::Div {
             .tooltip(tip(&help))
             .children((c.mark)(&format!("perm:{}", option.id)));
         if tall {
-            b = b.w_full().rounded(px(10.)).px(px(12.)).py(px(ANSWER_PAD)).flex().flex_col().child(line(&option.name, TEXT_PRIMARY));
-            if let Some(description) = &option.description {
-                b = b.child(line(description, TEXT_SECONDARY).text_size(px(12.)));
-            }
-            return b;
+            let (name, description) = perms::answer_lines(option, c.width);
+            return b.w_full().rounded(px(10.)).px(px(perms::ANSWER_SIDE)).py(px(ANSWER_PAD)).flex().flex_col()
+                .children(name.iter().map(|t| whole(t, TEXT_PRIMARY)))
+                .children(description.iter().map(|t| whole(t, TEXT_SECONDARY).text_size(px(12.))));
         }
         let hint = perms::key_hint(option).filter(|_| c.keys);
         let hint_color: gpui::Rgba = if prominent { rgba(ON_ACCENT_HINT_RGBA) } else { rgb(TEXT_TERTIARY) };
@@ -156,6 +170,27 @@ pub fn perm_card(c: PermCard) -> gpui::Div {
     if let Some(tool) = c.tool.filter(|_| c.mcp.is_none()) {
         header = header.child(div().relative().flex_none().text_size(px(12.)).text_color(rgb(TEXT_TERTIARY)).child(tool.action).children((c.mark)("perm-tool")));
     }
+    if let Some(expand) = c.expand {
+        let press = expand.press;
+        header = header.child(
+            div()
+                .id(gpui::ElementId::Name(format!("perm-expand-{}", perm.id).into()))
+                .relative()
+                .flex_none()
+                .size(px(HEADER))
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .tooltip(tip(if expand.open { "Collapse" } else { "Show the whole request" }))
+                .children(expand.icon)
+                .children((c.mark)("perm-expand"))
+                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                    cx.stop_propagation();
+                    press(window, cx);
+                }),
+        );
+    }
     // Never shrunk by the page's column: the transcript above gives up the room instead.
     let mut card = div()
         .relative()
@@ -176,18 +211,18 @@ pub fn perm_card(c: PermCard) -> gpui::Div {
         .children((c.mark)("perm-card"))
         .child(header);
     let mut middle = div().id(gpui::ElementId::Name(format!("perm-lines-{}", perm.id).into())).flex_1().min_h(px(0.)).overflow_y_scroll().flex().flex_col().gap(px(GAP));
-    let why = perms::why_lines(perm);
+    let why = perms::why_lines(perm, c.width);
     if !why.is_empty() {
         let mut col = div().flex().flex_col().flex_none();
-        for (i, text) in why.iter().enumerate() {
-            col = col.child(line(text, if i == 0 && perm.why.reason.is_some() { TEXT_PRIMARY } else { TEXT_SECONDARY }));
+        for (text, reason) in &why {
+            col = col.child(whole(text, if *reason { TEXT_PRIMARY } else { TEXT_SECONDARY }));
         }
         middle = middle.child(col);
     }
     if question {
         let mut title = div().flex().flex_col().flex_none();
-        for text in perms::title_lines(perm) {
-            title = title.child(line(&text, TEXT_PRIMARY));
+        for text in perms::title_lines(perm, c.width) {
+            title = title.child(whole(&text, TEXT_PRIMARY));
         }
         let mut col = div().flex().flex_col().flex_none().gap(px(ANSWER_GAP));
         for option in perms::answers(perm) {
@@ -201,21 +236,21 @@ pub fn perm_card(c: PermCard) -> gpui::Div {
             .flex()
             .flex_col()
             .flex_none()
-            .h(px(perms::request_height(perm, c.tool, None)))
+            .min_h(px(perms::request_height(perm, c.tool, None, c.width)))
             .py(px(perms::CODE_PAD))
             .px(px(CODE_SIDE))
             .rounded(px(CODE_RADIUS))
             .bg(rgb(BG_PANE))
             .font_family("Menlo")
             .text_size(px(CODE_TEXT));
-        for text in perms::title_lines(perm) {
-            block = block.child(line(&text, TEXT_CODE));
+        for text in perms::title_lines(perm, c.width) {
+            block = block.child(whole(&text, TEXT_CODE));
         }
-        for l in c.tool.map(|t| t.content.as_slice()).unwrap_or_default() {
+        for l in &perms::code_lines(c.tool, c.width) {
             block = block.child(match l.look {
-                Look::Plain => line(&l.text, TEXT_SECONDARY),
-                Look::Added => line(&l.text, TEXT_CODE).bg(rgba((DONE << 8) | 0x24)),
-                Look::Removed => line(&l.text, TEXT_CODE).bg(rgba((STOPPED << 8) | 0x24)),
+                Look::Plain => whole(&l.text, TEXT_SECONDARY),
+                Look::Added => whole(&l.text, TEXT_CODE).bg(rgba((DONE << 8) | 0x24)),
+                Look::Removed => whole(&l.text, TEXT_CODE).bg(rgba((STOPPED << 8) | 0x24)),
             });
         }
         middle = middle.child(block);

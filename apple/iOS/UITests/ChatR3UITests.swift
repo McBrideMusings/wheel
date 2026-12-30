@@ -130,8 +130,8 @@ final class ChatR3UITests: XCTestCase {
 
         // A permission (the script made the agent ask): the card sits above the composer and never in the transcript,
         // the status line says Waiting on you, and the action button is gone.
-        let card = app.otherElements["permission strip"]
-        XCTAssertTrue(card.waitForExistence(timeout: 20), "the permission strip shows")
+        let card = app.otherElements["permission card"]
+        XCTAssertTrue(card.waitForExistence(timeout: 20), "the permission card shows")
         XCTAssertTrue(app.staticTexts["Waiting on you"].exists, "the status line says Waiting on you")
         XCTAssertFalse(voice.exists || send.exists || stop.exists, "no action button while a permission waits")
         XCTAssertLessThanOrEqual(card.frame.maxY, field.frame.minY, "the card is above the composer")
@@ -139,12 +139,12 @@ final class ChatR3UITests: XCTestCase {
         let pane = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "agent pane ")).firstMatch
         let transcript = pane.collectionViews.firstMatch
         XCTAssertTrue(transcript.exists, "the agent pane has its transcript")
-        XCTAssertFalse(transcript.descendants(matching: .any)["permission strip"].exists, "the card is not in the transcript")
+        XCTAssertFalse(transcript.descendants(matching: .any)["permission card"].exists, "the card is not in the transcript")
         XCTAssertGreaterThanOrEqual(card.frame.minY, transcript.frame.maxY - 1, "the card sits under the transcript")
         shot("permission-pending")
-        // A tap anywhere but Deny and Allow opens the whole request; closing it leaves the request waiting.
-        card.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.5)).tap()
-        XCTAssertTrue(app.descendants(matching: .any)["request sheet"].waitForExistence(timeout: 5), "a tap on the strip opens the request")
+        // The expand button opens the whole request; closing it leaves the request waiting.
+        card.buttons["permission expand"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["request sheet"].waitForExistence(timeout: 5), "expand opens the request")
         shot("permission-sheet")
         // The request is described, so a subagent asked: "<pane name>, <subagent>".
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "\(title), ")).firstMatch.exists, "the sheet names the pane that asks")

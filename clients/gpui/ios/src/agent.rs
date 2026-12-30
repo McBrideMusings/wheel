@@ -190,10 +190,11 @@ impl Phone {
         let card = asking.map(|(position, count, perm)| {
             let more = self.chats[&key].more.as_deref() == Some(perm.id.as_str());
             let tool = self.chats.get(&plugin_key(server, &perm.agent)).and_then(|c| perms::tool_line(&perm, &c.transcript.rows));
+            let card_w = f32::from(window.viewport_size().width) - 2. * CHAT_SIDE;
             // Its logo is the letter tile; the SwiftUI app is the iPhone's.
-            let mcp = perms::mcp_block(&perm, Some(self.remotes[server].name()), f32::from(window.viewport_size().width) - 2. * CHAT_SIDE);
-            let height = perms::fitted(&perm, tool.as_ref(), mcp.as_ref(), room, Hands::Touch, more);
-            (height, self.perm_card(server, &key, &perm, tool.as_ref(), mcp.as_ref(), position, count, height, agent, cx))
+            let mcp = perms::mcp_block(&perm, Some(self.remotes[server].name()), card_w);
+            let height = perms::fitted(&perm, tool.as_ref(), mcp.as_ref(), card_w, room, Hands::Touch, more);
+            (height, self.perm_card(server, &key, &perm, tool.as_ref(), mcp.as_ref(), position, count, (card_w, height), agent, cx))
         });
         let card_h = card.as_ref().map_or(0., |c| c.0);
         let status = self.status_line(card.is_some());
@@ -293,6 +294,7 @@ impl Phone {
             id: key.to_owned(),
             fit,
             hands: Hands::Touch,
+            expand: None,
             input: Some(input),
             error: chat.error.clone(),
             muted: false,
@@ -330,7 +332,7 @@ impl Phone {
 
     /// The card for `perm` over chat `key`'s composer, `height` tall, for a finger.
     #[allow(clippy::too_many_arguments)] // one call site; each is a distinct input of the card
-    fn perm_card(&self, server: usize, key: &str, perm: &PermInfo, tool: Option<&perms::ToolLine>, mcp: Option<&perms::McpBlock>, position: usize, count: usize, height: f32, own: Option<&str>, cx: &mut Context<Self>) -> gpui::Div {
+    fn perm_card(&self, server: usize, key: &str, perm: &PermInfo, tool: Option<&perms::ToolLine>, mcp: Option<&perms::McpBlock>, position: usize, count: usize, (width, height): (f32, f32), own: Option<&str>, cx: &mut Context<Self>) -> gpui::Div {
         let weak = cx.entity().downgrade();
         let answer: wheel_views::perms::Answer = Rc::new(move |id: &str, choice: &str, _: &mut Window, cx: &mut gpui::App| {
             let _ = weak.update(cx, |this, cx| {
@@ -362,6 +364,7 @@ impl Phone {
             keys: false,
             foreign,
             height,
+            width,
             hands: Hands::Touch,
             more: self.chats.get(key).is_some_and(|c| c.more.as_ref() == Some(&perm.id)),
             toggle_more: Some(toggle),

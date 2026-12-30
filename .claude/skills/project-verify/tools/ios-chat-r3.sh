@@ -43,14 +43,14 @@ fi
 if step stopped; then
   wait_status idle
   eq "Stop ended the turn" "$(status_of "$P1")" idle
-  w agent send "$P1" "permission described" >/dev/null 2>&1 &
+  w agent send "$P1" "permission described long" >/dev/null 2>&1 &
   wait_status needs_you
   eq "$P1 needs the person" "$(status_of "$P1")" needs_you
   ack stopped
 fi
 if step allowed; then
   eq "no request waits" "$(w perm list | jq length)" 0
-  check "phone.log has the strip's request" plog "permission strip "
+  check "phone.log has the card's request" plog "permission card "
   ack allowed
 fi
 if step done; then

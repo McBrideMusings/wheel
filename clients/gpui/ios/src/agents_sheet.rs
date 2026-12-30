@@ -110,7 +110,7 @@ impl Phone {
             );
         if let Some(perm) = waiting {
             let question = perms::is_question(&perm);
-            let title = perms::title_lines(&perm).join(" ");
+            let title = perm.title.replace('\n', " ");
             tile = tile.child(if question {
                 div().text_size(px(15.)).line_clamp(3).child(title)
             } else {

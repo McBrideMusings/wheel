@@ -38,7 +38,23 @@ impl Client {
     /// keeps two lines at least.
     pub(super) fn card_height(&self, agent: Option<&str>, body: f32, composer: f32, width: f32) -> f32 {
         let room = body - LABEL - composer - footer_height(agent.and_then(|a| self.transcripts.get(a))) - STACK_GAPS - 2. * LINE;
-        agent.and_then(|a| self.composer_perm(a)).map_or(0., |(_, perm)| perms::fitted(perm, self.perm_tool(perm).as_ref(), self.perm_mcp(perm, width).as_ref(), room, Hands::Pointer, false))
+        agent.and_then(|a| self.composer_perm(a)).map_or(0., |(_, perm)| perms::fitted(perm, self.perm_tool(perm).as_ref(), self.perm_mcp(perm, width).as_ref(), width, room, Hands::Pointer, false))
+    }
+    /// What `agent`'s composer holds: its draft, and how many files.
+    fn composer_holds(&self, agent: &str) -> (String, usize) {
+        let key = self.keys.of(agent);
+        (self.drafts.get(&key).cloned().unwrap_or_default(), self.attachments.get(&key).map_or(0, |t| t.items().len()))
+    }
+    /// Whether `agent`'s card covers its composer: opened with its expand button, and the composer
+    /// still holding what it held then, so nothing typed or attached since goes unseen.
+    pub(super) fn perm_expanded(&self, agent: &str) -> bool {
+        let Some((_, perm)) = self.composer_perm(agent) else { return false };
+        let (draft, files) = self.composer_holds(agent);
+        self.perm_open.as_ref().is_some_and(|(id, host, d, n)| id == &perm.id && host == agent && d == &draft && *n == files)
+    }
+    /// Whether a card `height` tall holds less than all of `perm`.
+    pub(super) fn perm_cut(&self, perm: &PermInfo, width: f32, height: f32) -> bool {
+        perms::height(perm, self.perm_tool(perm).as_ref(), self.perm_mcp(perm, width).as_ref(), width, Hands::Pointer, false) > height + 0.5
     }
     /// `perm`'s MCP card in a card `width` wide (`perms::mcp_block`).
     pub(super) fn perm_mcp(&self, perm: &PermInfo, width: f32) -> Option<perms::McpBlock> {
@@ -89,6 +105,11 @@ impl Client {
         }
         let Some((agent, _)) = self.focused_agent() else { return false };
         let Some((_, perm)) = self.composer_perm(&agent) else { return false };
+        // Return never sends a draft the card covers: it shows it.
+        if k.key == "enter" && !k.modifiers.modified() && self.perm_expanded(&agent) && self.composer_holds(&agent) != (String::new(), 0) {
+            self.perm_open = None;
+            return true;
+        }
         // The composer on screen is the focused agent's, whoever asks: a draft there means Return sends it.
         let draft_empty = self.drafts.get(&self.keys.of(&agent)).is_none_or(|d| d.trim().is_empty()) && !self.holds_attachments(&agent);
         let Some(answer) = Answer::for_key(&k.key, k.modifiers.platform, k.modifiers.shift || k.modifiers.control || k.modifiers.alt, draft_empty) else { return false };
@@ -112,7 +133,7 @@ impl Client {
         match self.perm_for_pane(pane) {
             Some((position, perm)) => {
                 let tool = self.perm_tool(perm);
-                let width = self.mcp_width.get();
+                let width = self.card_width.get();
                 let mcp = self.perm_mcp(perm, width);
                 let logo = perm.why.mcp.as_ref().and_then(|m| m.icon.as_ref()).is_some_and(|i| self.mcp_logos.borrow().get(i).is_some_and(Option::is_some));
                 json!({
@@ -120,7 +141,9 @@ impl Client {
                 "id": perm.id, "title": perm.title, "question": perms::is_question(perm), "position": position, "count": self.perms.len(),
                 "tool_call": perm.tool_call,
                 "tool": tool.as_ref().map(|t| json!({"glyph": t.glyph, "action": t.action, "content": t.content.iter().map(|l| l.text.as_str()).collect::<Vec<_>>()})),
-                "height": perms::height(perm, tool.as_ref(), mcp.as_ref(), Hands::Pointer, false),
+                "expanded": self.spaces.shown_pane(pane).and_then(|l| l.agent.as_deref()).is_some_and(|a| self.perm_expanded(a)),
+                "expand": self.control_bounds(&perm.agent, "perm-expand"),
+                "height": perms::height(perm, tool.as_ref(), mcp.as_ref(), width, Hands::Pointer, false),
                 "answers": perms::answers(perm).iter().map(|o| json!({"id": o.id, "name": o.name, "description": o.description})).collect::<Vec<_>>(),
                 "buttons": perms::row(perm).iter().map(|b| json!({"id": b.option.id, "kind": b.option.kind, "name": b.option.name, "prominent": b.prominent, "help": perms::help(&b.option, perm, keys)})).collect::<Vec<_>>(),
                 })
@@ -134,7 +157,7 @@ impl Client {
 /// The shared card (`wheel_views::perms::perm_card`) for a pointer, `height` tall: every press
 /// sends `perm_answer`, and each button records its bounds as control `perm:<option id>`.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn perm_card(perm: &PermInfo, tool: Option<&ToolLine>, position: usize, count: usize, keys: bool, foreign: Option<&str>, height: f32, mcp: Option<&perms::McpBlock>, logo: Option<Arc<gpui::Image>>, controls: &Rc<crate::view::scoped::Scoped<Control>>, cx: &mut Context<Client>) -> gpui::Div {
+pub(super) fn perm_card(perm: &PermInfo, tool: Option<&ToolLine>, position: usize, count: usize, keys: bool, foreign: Option<&str>, height: f32, width: f32, expand: Option<(String, bool, Option<gpui::AnyElement>)>, host: &str, mcp: Option<&perms::McpBlock>, logo: Option<Arc<gpui::Image>>, controls: &Rc<crate::view::scoped::Scoped<Control>>, cx: &mut Context<Client>) -> gpui::Div {
     let weak = cx.entity().downgrade();
     let answer: wheel_views::perms::Answer = Rc::new(move |id: &str, choice: &str, _: &mut Window, cx: &mut App| {
         let _ = weak.update(cx, |this, cx| {
@@ -144,5 +167,18 @@ pub(super) fn perm_card(perm: &PermInfo, tool: Option<&ToolLine>, position: usiz
     });
     let agent = perm.agent.clone();
     let mark = |name: &str| Some(recorded(&agent, name, controls).into_any_element());
-    wheel_views::perms::perm_card(wheel_views::perms::PermCard { perm, tool, mcp, logo, position, count, keys, foreign, height, hands: Hands::Pointer, more: false, toggle_more: None, more_icon: None, answer, mark: &mark })
+    let expand = expand.map(|(id, open, icon)| {
+        let host = host.to_owned();
+        let weak = cx.entity().downgrade();
+        let press: wheel_views::chat::Press = Rc::new(move |_: &mut Window, cx: &mut App| {
+            let _ = weak.update(cx, |this, cx| {
+                this.log(format!("request {id}: {}", if open { "collapsed" } else { "expanded" }));
+                let (draft, files) = this.composer_holds(&host);
+                this.perm_open = (!open).then(|| (id.clone(), host.clone(), draft, files));
+                cx.notify();
+            });
+        });
+        wheel_views::perms::Expand { open, press, icon }
+    });
+    wheel_views::perms::perm_card(wheel_views::perms::PermCard { expand, perm, tool, mcp, logo, position, count, keys, foreign, height, width, hands: Hands::Pointer, more: false, toggle_more: None, more_icon: None, answer, mark: &mark })
 }

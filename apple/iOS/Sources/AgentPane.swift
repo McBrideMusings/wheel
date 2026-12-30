@@ -19,6 +19,9 @@ struct AgentPane: View {
     @State private var tasksOpen = false
     /// The request whose sheet is open.
     @State private var requestShown: PermInfo?
+    /// The pane's height, which a request's card takes its share of; less with the keyboard up.
+    @State private var paneHeight: CGFloat = 0
+    private static let requestShare: CGFloat = 0.5
     /// The transcript row of the tool call whose sheet is open.
     @State private var toolRow: ToolRowID?
     @AppStorage(ComposerButtons.dictation) private var showsDictation = true
@@ -80,15 +83,11 @@ struct AgentPane: View {
                 Notice(text: notice) { model.dismissNotice(chat) }
                     .padding([.horizontal, .top], 10)
             }
-            // An MCP call shows whole, so nothing is allowed without its arguments in view.
-            if let perm = asking.first, !perm.isQuestion, perm.mcp == nil {
-                PermissionStrip(perm: perm, harness: harness, answer: model.answer) { requestShown = perm }
-                    .padding(.horizontal, Racks.Space.bottomSide)
-                    .padding(.top, Racks.Space.gap)
-            } else if let perm = asking.first {
+            if let perm = asking.first {
                 PermissionCard(perm: perm, count: asking.count, answer: model.answer, mcp: perm.mcpCard(machine: model.serverName), logo: model.mcpLogo,
                                name: model.askerName(perm.agent),
-                               asker: perm.agent == chat.name ? nil : "\(model.askerName(perm.agent)) \(perm.isQuestion ? "asks" : "wants to run")")
+                               asker: perm.agent == chat.name ? nil : "\(model.askerName(perm.agent)) \(perm.isQuestion ? "asks" : "wants to run")",
+                               cap: paneHeight * Self.requestShare) { requestShown = perm }
                     .padding(.horizontal, Racks.Space.bottomSide)
                     .padding(.top, Racks.Space.gap)
             }
@@ -135,6 +134,7 @@ struct AgentPane: View {
             .padding(.bottom, Racks.Space.gapSmall)
         }
         .background(Racks.Tone.bgPane.color)
+        .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { paneHeight = $0 }
         // The Racks style is dark only (HANDOFF.md §1); the chat's system colours follow it.
         .environment(\.colorScheme, .dark)
         .sheet(item: $requestShown) { perm in
@@ -142,7 +142,7 @@ struct AgentPane: View {
                 model.answer(perm, choice)
                 requestShown = nil
             }
-            .presentationDetents([.medium, .large])
+            .presentationDetents([.large])
             .presentationDragIndicator(.visible)
         }
         .sheet(isPresented: $tasksOpen) {
@@ -257,6 +257,10 @@ struct PermissionCard: View {
     let name: String
     /// Who is asking, when the asker is not an agent: a web pane's refresh command.
     var asker: String?
+    /// How tall the request may stand before it scrolls.
+    let cap: CGFloat
+    /// Opens the request over the whole screen.
+    let expand: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: Racks.Space.gap) {
@@ -269,24 +273,32 @@ struct PermissionCard: View {
                 if count > 1 {
                     Text("+\(count - 1) more").racksFont(.caption).foregroundStyle(Racks.Tone.textTertiary.color)
                 }
+                Button(action: expand) {
+                    Image(systemName: "arrow.up.left.and.arrow.down.right")
+                        .font(.system(size: Racks.Chat.smallIcon, weight: .semibold))
+                        .foregroundStyle(Racks.Tone.textSecondary.color)
+                        .frame(width: Racks.Space.hitTarget, height: Racks.Space.hitTarget)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .padding(.vertical, -Racks.Space.hitTarget / 4)
+                .accessibilityLabel("Show the whole request")
+                .accessibilityIdentifier("permission expand")
             }
-            PermissionWhy(perm: perm)
-            if perm.isQuestion {
-                Text(perm.title).font(.callout).fixedSize(horizontal: false, vertical: true)
-                QuestionChoices(perm: perm, answer: answer).controlSize(.large)
-            } else if let mcp {
-                CappedScroll(cap: 340) { McpRequestView(card: mcp, logo: logo) }
-                PhonePermissionChoices(perm: perm, answer: answer)
-            } else {
-                Text(perm.title)
-                    .racksFont(.monoInline)
-                    .foregroundStyle(Racks.Tone.textCode.color)
-                    .lineLimit(8)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.vertical, Racks.Space.gap).padding(.horizontal, Racks.Space.gapLarge)
-                    .background(Racks.Tone.bgPane.color, in: RoundedRectangle(cornerRadius: Racks.Chat.commandRadius, style: .continuous))
-                    .accessibilityIdentifier("permission command")
+            CappedScroll(cap: cap) {
+                VStack(alignment: .leading, spacing: Racks.Space.gap) {
+                    PermissionWhy(perm: perm)
+                    if perm.isQuestion {
+                        Text(perm.title).font(.callout).fixedSize(horizontal: false, vertical: true)
+                        QuestionChoices(perm: perm, answer: answer).controlSize(.large)
+                    } else if let mcp {
+                        McpRequestView(card: mcp, logo: logo)
+                    } else {
+                        RequestText(perm: perm, fill: .bgPane)
+                    }
+                }
+            }
+            if !perm.isQuestion {
                 PhonePermissionChoices(perm: perm, answer: answer)
             }
         }
@@ -297,7 +309,7 @@ struct PermissionCard: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("permission card")
         .onAppear {
-            Log.info("permission card \(perm.id): reason=\(perm.reason ?? "-") decision=\(perm.decisionReason ?? "-") path=\(perm.blockedPath ?? "-") buttons=\(perm.options.map(\.name).joined(separator: ","))")
+            Log.info("permission card \(perm.id): cap=\(Int(cap)) trigger=\(RequestSheet.triggerLine(perm) ?? "-") reason=\(perm.reason ?? "-") decision=\(perm.decisionReason ?? "-") path=\(perm.blockedPath ?? "-") buttons=\(perm.options.map(\.name).joined(separator: ","))")
         }
     }
 }

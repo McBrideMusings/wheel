@@ -133,26 +133,46 @@ pub fn answers(perm: &PermInfo) -> Vec<&PermOption> {
     perm.options.iter().filter(|o| o.kind == "answer").collect()
 }
 
-/// The lines under the header that say why: the agent's reason, then what made it ask, then the path.
-pub fn why_lines(perm: &PermInfo) -> Vec<String> {
-    let w = &perm.why;
-    [w.reason.clone(), w.decision_reason.clone(), w.blocked_path.as_ref().map(|p| format!("Path: {p}"))].into_iter().flatten().collect()
+/// The command block's side padding.
+pub const CODE_SIDE: f32 = 12.;
+/// An answer button's side padding.
+pub const ANSWER_SIDE: f32 = 12.;
+
+/// `text` in the lines a card `width` wide draws it in, `inset` in from the card's padding on each
+/// side. Every character is kept; the width of a mono character, the widest the card's text averages,
+/// sets the columns, so no line is cut.
+fn card_lines(text: &str, width: f32, inset: f32) -> Vec<String> {
+    wrap(&text.replace('\t', "    "), ((width - 2. * (BORDER + PADDING + inset)) / MONO) as usize)
 }
 
-/// How many lines of the request's title the card shows; a longer one ends in `…`.
-pub const TITLE_LINES: usize = 6;
+/// The lines under the header that say why: the agent's reason, then what made it ask, then the
+/// path. True marks the reason's lines.
+pub fn why_lines(perm: &PermInfo, width: f32) -> Vec<(String, bool)> {
+    let w = &perm.why;
+    let path = w.blocked_path.as_ref().map(|p| format!("Path: {p}"));
+    [(w.reason.clone(), true), (w.decision_reason.clone(), false), (path, false)]
+        .into_iter()
+        .filter_map(|(text, reason)| Some((text?, reason)))
+        .flat_map(|(text, reason)| card_lines(&text, width, 0.).into_iter().map(move |l| (l, reason)))
+        .collect()
+}
 
-/// The request's title as the card draws it: at most `TITLE_LINES` lines.
-pub fn title_lines(perm: &PermInfo) -> Vec<String> {
-    let mut lines: Vec<String> = perm.title.lines().map(str::to_owned).collect();
-    if lines.is_empty() {
-        lines.push(String::new());
-    }
-    if lines.len() > TITLE_LINES {
-        lines.truncate(TITLE_LINES);
-        lines[TITLE_LINES - 1].push_str(" …");
-    }
-    lines
+/// The request's whole title as the card draws it: in the command block, or plain for a question.
+pub fn title_lines(perm: &PermInfo, width: f32) -> Vec<String> {
+    card_lines(&perm.title, width, if is_question(perm) { 0. } else { CODE_SIDE })
+}
+
+/// The tool line's content wrapped into the command block, each piece keeping its line's look.
+pub fn code_lines(tool: Option<&ToolLine>, width: f32) -> Vec<ContentLine> {
+    tool.map(|t| t.content.as_slice()).unwrap_or_default().iter()
+        .flat_map(|l| card_lines(&l.text, width, CODE_SIDE).into_iter().map(|text| ContentLine { text, look: l.look }))
+        .collect()
+}
+
+/// An answer button's name lines and description lines.
+pub fn answer_lines(option: &PermOption, width: f32) -> (Vec<String>, Vec<String>) {
+    let lines = |text: &str| card_lines(text, width, ANSWER_SIDE);
+    (lines(&option.name), option.description.as_deref().map(lines).unwrap_or_default())
 }
 
 /// The asking agent's own tool line for a request that names a tool call (ChatView.swift's
@@ -354,20 +374,21 @@ impl McpBlock {
 
 /// The request's height: a question's title lines, or a permission's command block (the title
 /// and the tool's content, with `CODE_PAD` above and below).
-pub fn request_height(perm: &PermInfo, tool: Option<&ToolLine>, mcp: Option<&McpBlock>) -> f32 {
+pub fn request_height(perm: &PermInfo, tool: Option<&ToolLine>, mcp: Option<&McpBlock>, width: f32) -> f32 {
     if let Some(mcp) = mcp {
         return mcp.height();
     }
-    let lines = title_lines(perm).len() as f32 * LINE;
+    let lines = title_lines(perm, width).len() as f32 * LINE;
     if is_question(perm) {
         return lines;
     }
-    lines + tool.map_or(0., |t| t.content.len() as f32 * LINE) + 2. * CODE_PAD
+    lines + code_lines(tool, width).len() as f32 * LINE + 2. * CODE_PAD
 }
 
-/// An answer button: its name line, its description line when it has one, and its padding.
-pub fn answer_height(option: &PermOption) -> f32 {
-    2. * ANSWER_PAD + LINE + if option.description.is_some() { LINE } else { 0. }
+/// An answer button: its name's lines, its description's, and its padding.
+pub fn answer_height(option: &PermOption, width: f32) -> f32 {
+    let (name, description) = answer_lines(option, width);
+    2. * ANSWER_PAD + (name.len() + description.len()) as f32 * LINE
 }
 
 /// The card's whole height, its margin to the composer included: the header line (which names
@@ -375,16 +396,16 @@ pub fn answer_height(option: &PermOption) -> f32 {
 /// then the request. A permission's request is a command block holding the title and the tool's
 /// content; a question's is its title in plain lines.
 /// `hands` sets the buttons' height; with `more` open a touch row's lasting allowances stand above it.
-pub fn height(perm: &PermInfo, tool: Option<&ToolLine>, mcp: Option<&McpBlock>, hands: Hands, more: bool) -> f32 {
+pub fn height(perm: &PermInfo, tool: Option<&ToolLine>, mcp: Option<&McpBlock>, width: f32, hands: Hands, more: bool) -> f32 {
     let mut sections = vec![HEADER];
-    let why = why_lines(perm).len();
+    let why = why_lines(perm, width).len();
     if why > 0 {
         sections.push(why as f32 * LINE);
     }
-    sections.push(request_height(perm, tool, mcp));
+    sections.push(request_height(perm, tool, mcp, width));
     if is_question(perm) {
         let answers = answers(perm);
-        sections.push(answers.iter().map(|o| answer_height(o)).sum::<f32>() + ANSWER_GAP * answers.len().saturating_sub(1) as f32);
+        sections.push(answers.iter().map(|o| answer_height(o, width)).sum::<f32>() + ANSWER_GAP * answers.len().saturating_sub(1) as f32);
     }
     let (shown, kept) = split_row(perm, hands);
     if more && !kept.is_empty() {
@@ -399,10 +420,10 @@ pub fn height(perm: &PermInfo, tool: Option<&ToolLine>, mcp: Option<&McpBlock>, 
 /// The card's height in a pane that has `room` for it: its whole height when that fits, else
 /// `room`, but never less than its header and buttons, which stay while the lines between them
 /// scroll.
-pub fn fitted(perm: &PermInfo, tool: Option<&ToolLine>, mcp: Option<&McpBlock>, room: f32, hands: Hands, more: bool) -> f32 {
+pub fn fitted(perm: &PermInfo, tool: Option<&ToolLine>, mcp: Option<&McpBlock>, width: f32, room: f32, hands: Hands, more: bool) -> f32 {
     let buttons = if row(perm).is_empty() { 0. } else { GAP + hands.card_button() };
     let least = 2. * PADDING + HEADER + buttons + 2. * BORDER + MARGIN;
-    height(perm, tool, mcp, hands, more).min(room.max(least))
+    height(perm, tool, mcp, width, hands, more).min(room.max(least))
 }
 
 #[cfg(test)]
@@ -459,7 +480,7 @@ mod tests {
         let block = mcp_block(&perm, None, 480.).unwrap();
         assert_eq!(McpBlock::row_height(&block.rows[0]), 3. * MCP_LINE, "two lines and the note");
         assert_eq!(block.height(), 2. * MCP_PAD + MCP_TILE + 2. * MCP_GAP + 1. + 3. * MCP_LINE);
-        assert!(height(&perm, None, Some(&block), Hands::Pointer, false) > block.height());
+        assert!(height(&perm, None, Some(&block), 480., Hands::Pointer, false) > block.height());
     }
 
     #[test]
@@ -517,17 +538,20 @@ mod tests {
     #[test]
     fn height_counts_every_line() {
         // header, reason, the command block (title and its padding), buttons: four sections, three gaps.
-        assert_eq!(height(&permission(), None, None, Hands::Pointer, false), 2. * PADDING + HEADER + LINE + (LINE + 2. * CODE_PAD) + BUTTON + 3. * GAP + 2. + MARGIN);
+        assert_eq!(height(&permission(), None, None, 480., Hands::Pointer, false), 2. * PADDING + HEADER + LINE + (LINE + 2. * CODE_PAD) + BUTTON + 3. * GAP + 2. + MARGIN);
         // header, title, two answers (one with a description), Skip.
         let answers = (8. + 2. * LINE) + (8. + LINE) + ANSWER_GAP;
-        assert_eq!(height(&question(), None, None, Hands::Pointer, false), 2. * PADDING + HEADER + LINE + answers + BUTTON + 3. * GAP + 2. + MARGIN);
+        assert_eq!(height(&question(), None, None, 480., Hands::Pointer, false), 2. * PADDING + HEADER + LINE + answers + BUTTON + 3. * GAP + 2. + MARGIN);
         let mut long = permission();
         long.title = (0..10).map(|i| format!("line {i}")).collect::<Vec<_>>().join("\n");
-        assert_eq!(title_lines(&long).len(), TITLE_LINES);
-        assert_eq!(fitted(&question(), None, None, 1000., Hands::Pointer, false), height(&question(), None, None, Hands::Pointer, false), "a card that fits keeps its height");
-        assert_eq!(fitted(&question(), None, None, 120., Hands::Pointer, false), 120.);
-        assert_eq!(fitted(&question(), None, None, 10., Hands::Pointer, false), 2. * PADDING + HEADER + GAP + BUTTON + 2. * BORDER + MARGIN, "the header and buttons always show");
-        assert!(title_lines(&long)[TITLE_LINES - 1].ends_with('…'));
+        assert_eq!(title_lines(&long, 480.).len(), 10);
+        assert_eq!(fitted(&question(), None, None, 480., 1000., Hands::Pointer, false), height(&question(), None, None, 480., Hands::Pointer, false), "a card that fits keeps its height");
+        assert_eq!(fitted(&question(), None, None, 480., 120., Hands::Pointer, false), 120.);
+        assert_eq!(fitted(&question(), None, None, 480., 10., Hands::Pointer, false), 2. * PADDING + HEADER + GAP + BUTTON + 2. * BORDER + MARGIN, "the header and buttons always show");
+        let mut wide = permission();
+        wide.title = "word ".repeat(100);
+        assert!(title_lines(&wide, 480.).len() > 1, "a long command wraps");
+        assert_eq!(title_lines(&wide, 480.).concat(), wide.title, "nothing is cut");
     }
 
     #[test]
@@ -536,9 +560,9 @@ mod tests {
         assert_eq!(shown.iter().map(|b| b.option.id.as_str()).collect::<Vec<_>>(), ["deny", "allow"]);
         assert_eq!(kept.iter().map(|b| b.option.id.as_str()).collect::<Vec<_>>(), ["always"]);
         assert_eq!(split_row(&permission(), Hands::Pointer).0.len(), 3);
-        let shut = height(&permission(), None, None, Hands::Touch, false);
-        assert_eq!(shut, height(&permission(), None, None, Hands::Pointer, false) + TOUCH_BUTTON - BUTTON);
-        assert_eq!(height(&permission(), None, None, Hands::Touch, true), shut + TOUCH_BUTTON + GAP);
+        let shut = height(&permission(), None, None, 480., Hands::Touch, false);
+        assert_eq!(shut, height(&permission(), None, None, 480., Hands::Pointer, false) + TOUCH_BUTTON - BUTTON);
+        assert_eq!(height(&permission(), None, None, 480., Hands::Touch, true), shut + TOUCH_BUTTON + GAP);
     }
 
     fn rows(content: Vec<ToolContent>) -> Vec<Row> {
@@ -565,9 +589,9 @@ mod tests {
         asked.tool_call = Some("call-1".into());
         assert_eq!(tool_line(&asked, &rows(vec![])), None, "a question draws no tool line");
         // The tool's action sits in the header; its content adds one line each to the command block.
-        assert_eq!(height(&permission(), Some(&line), None, Hands::Pointer, false), height(&permission(), None, None, Hands::Pointer, false) + 2. * LINE);
+        assert_eq!(height(&permission(), Some(&line), None, 480., Hands::Pointer, false), height(&permission(), None, None, 480., Hands::Pointer, false) + 2. * LINE);
         let bare = tool_line(&permission(), &rows(vec![])).unwrap();
-        assert_eq!(height(&permission(), Some(&bare), None, Hands::Pointer, false), height(&permission(), None, None, Hands::Pointer, false));
+        assert_eq!(height(&permission(), Some(&bare), None, 480., Hands::Pointer, false), height(&permission(), None, None, 480., Hands::Pointer, false));
     }
 
     #[test]

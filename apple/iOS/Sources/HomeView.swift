@@ -73,7 +73,7 @@ struct HomeView: View {
                 shown.model.answer(perm, choice)
                 requestShown = nil
             }
-            .presentationDetents([.medium, .large])
+            .presentationDetents([.large])
             .presentationDragIndicator(.visible)
         }
         .sheet(item: $settingsShown) { opening in

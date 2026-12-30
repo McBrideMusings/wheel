@@ -703,7 +703,10 @@ pub struct Client {
     /// Each MCP server's logo by its path on wheeld, `None` while fetching or when it has none,
     /// and the width the last MCP card drew at.
     mcp_logos: std::cell::RefCell<std::collections::HashMap<String, Option<std::sync::Arc<gpui::Image>>>>,
-    mcp_width: std::cell::Cell<f32>,
+    card_width: std::cell::Cell<f32>,
+    /// The card covering a composer: the request, the pane's agent, and the draft and attachment
+    /// count it covered (`perm_expanded`).
+    perm_open: Option<(String, String, String, usize)>,
     /// The pairing window and the copied code.
     pub pairing: crate::pairing::Pairing,
     /// The spaces and panes the last crash named, held out until opened anyway.
@@ -836,7 +839,7 @@ impl Client {
             shortcuts_open: false, confirmation: None, asking: None, routed: vec![], actions_log: vec![], close_window_requested: false,
             settings_open: false, settings_pane_asked: None, settings_window: None, settings_present: false, settings_query: String::new(), settings_confirmation: None, settings: crate::settings::Model::default(), settings_reqs: SettingsReqs::default(), presets: vec![], preset_name: String::new(), preset_refusal: None, settings_status_poll: false, settings_edit: None, settings_sliders: HashMap::new(), settings_scroll: ScrollHandle::new(), settings_pane_scroll: ScrollHandle::new(), command_line_result: std::sync::Arc::default(), grant_since_start: None, grant_looked_at: None, grant_look: std::sync::Arc::default(), qr_cache: None, pending_open: None, redraw_due: None, restart: Default::default(), running: Default::default(),
             posted: vec![], toast_sources, title_buttons: HashMap::new(), views: HashMap::new(), view_pins: crate::view_pins::Store::shared((!hidden).then(crate::view_pins::Store::default_file)), shortcuts: wheel_gpui_core::prefs::Store::shared((!hidden).then(wheel_gpui_core::prefs::Store::<pane_picker::Shortcuts>::default_file)), shortcut_query: String::new(), view_badges: HashMap::new(), view_drawn: None, title_asked: HashSet::new(), strips: HashMap::new(), strip_cache: RefCell::default(), title_menu: None, switcher: switcher::State::default(), usage_open: false, usage_refreshing: false,
-            session_show_req: None, session_to_show: None, symbols: RefCell::default(), tiles: RefCell::default(), layout_reqs: HashSet::new(), toast_runs: HashMap::new(), perms: vec![], mcp_logos: Default::default(), mcp_width: Default::default(), pairing: crate::pairing::Pairing::default(),
+            session_show_req: None, session_to_show: None, symbols: RefCell::default(), tiles: RefCell::default(), layout_reqs: HashSet::new(), toast_runs: HashMap::new(), perms: vec![], mcp_logos: Default::default(), card_width: Default::default(), perm_open: None, pairing: crate::pairing::Pairing::default(),
             quarantine: crate::crash_guard::launch_quarantine(), launch_stamp: Self::executable_stamp(), client_checked_at: None, toast_log: vec![], blank_logged: HashMap::new(), toasts_all: false, procs: crate::procs::Procs::default(),
             server_offer: None, server_source_logged: None, server_started: None,
             sidebar_resizing: false, sidebar_more: false, sidebar_warm: false, space_drag: None, space_drag_world: None, space_hover_changed: false, space_press: None, session_press: None, session_drag: None, pane_drag: None, pane_out: Default::default(), pane_press: None, rename: None, space_menu: None, pane_menu: None, menu_sub: None, message_menu: None, link_menu: None, speech: Default::default(), voice: None, conversations: Default::default(), conversations_scroll: ScrollHandle::new(), pane_info: None, pane_images: Default::default(), pane_feeds: Default::default(), bookmarks: HashMap::new(), bookmark_reqs: HashMap::new(), bookmarks_asked: HashMap::new(), pending_focus: None, split_reqs: HashSet::new(), duplicates: HashMap::new(), hover: None, preview: None, preview_leave: None, space_for_new_session: None,
@@ -3241,6 +3244,16 @@ impl Client {
             crate::voice::Slot::Pill => fit.height = voice::PILL,
             crate::voice::Slot::Hidden => fit.height = 0.,
         }
+        // An expanded request takes the composer's room. The composer is still painted, clipped to
+        // nothing, so typing and pasting reach it; either one shuts the card.
+        // Voice mode draws no composer to cover, so no request expands there.
+        let typing = slot == crate::voice::Slot::Composer;
+        let expanded = typing && agent.is_some_and(|a| self.perm_expanded(a));
+        // Another pane can show the same request; only the pane it was opened in shuts it.
+        if !expanded && self.perm_open.as_ref().is_some_and(|(_, host, ..)| Some(host.as_str()) == agent) {
+            self.perm_open = None;
+        }
+        let composer_h = if expanded { 0. } else { fit.height };
         let look = self.composer_look_for(self.space_id.as_deref());
         let busy = agent.and_then(|a| self.transcripts.get(a)).is_some_and(Transcript::busy);
         let placeholder = crate::composer::placeholder(&look.placeholder, &self.pane_label(&p.leaf), busy, Some(self.keymap.symbol("dictate").as_str()).filter(|k| !k.is_empty()));
@@ -3264,17 +3277,21 @@ impl Client {
         // Directly above the composer, where a person answering has their hands: this agent's oldest waiting request.
         let body = r.h - TITLE - 2. * PAD;
         let card_w = box_w - 2. * PAD;
-        let card_h = self.card_height(agent, body, fit.height, card_w);
+        let card_h = self.card_height(agent, body, composer_h, card_w);
+        // Offered when the pane cuts the request off, and to shut it again.
+        let expand = agent.and_then(|a| self.composer_perm(a)).filter(|(_, perm)| typing && (expanded || self.perm_cut(perm, card_w, card_h))).map(|(_, perm)| {
+            let icon = title::symbol(&self.symbols, if expanded { "minimize-2" } else { "maximize-2" }, 14., crate::racks::TEXT_SECONDARY).map(IntoElement::into_any_element);
+            (perm.id.clone(), expanded, icon)
+        });
         let card = agent.and_then(|a| self.composer_perm(a).map(|(position, perm)| (a, position, perm))).map(|(a, position, perm)| {
             let foreign = (perm.agent != a).then(|| self.spaces.showing(perm.agent.as_str()).next().map_or(perm.agent.clone(), |l| self.pane_label(l)));
-            self.mcp_width.set(card_w);
+            self.card_width.set(card_w);
             let mcp = self.perm_mcp(perm, card_w);
             let logo = self.mcp_logo(perm, cx);
-            perms::perm_card(perm, self.perm_tool(perm).as_ref(), position, self.perms.len(), focused, foreign.as_deref(), card_h, mcp.as_ref(), logo, &self.controls, cx)
+            perms::perm_card(perm, self.perm_tool(perm).as_ref(), position, self.perms.len(), focused, foreign.as_deref(), card_h, card_w, expand, a, mcp.as_ref(), logo, &self.controls, cx)
         });
         let asking = card.is_some();
         let (rows, at, prefix) = agent.map(|a| self.command_matches(a, harness)).unwrap_or_default();
-        let typing = slot == crate::voice::Slot::Composer;
         let rows = if typing { rows } else { vec![] };
         // What the pane holds over the docked pill, the footer and one line of transcript.
         let voice_room = body - LABEL - voice::PILL - COMPOSER_ABOVE - footer_height(agent.and_then(|a| self.transcripts.get(a))) - STACK_GAPS - STATUS_LINE;
@@ -3301,7 +3318,8 @@ impl Client {
         let reply_w = chat_w - 2. * (PAD + TRANSCRIPT_SIDE);
         let tasks = self.task_strip(&p.leaf.id, agent, crate::running::corner_fits(r.w - 2. * PAD, reply_w), cx);
         let footer = FooterRow { items: footer_row_of_items, zone, height: footer_h, loading: agent.filter(|a| t.is_none_or(|t| t.footer.is_none()) && self.footer_texts(a).is_empty()).map(|_| self.footer_skeleton(self.space_id.as_deref())) };
-        let chips_h = if typing { self.above_composer_height(agent, box_w - 2. * PAD) } else { 0. };
+        // The hint, snippets and chips are covered with the composer.
+        let chips_h = if typing && !expanded { self.above_composer_height(agent, box_w - 2. * PAD) } else { 0. };
         let hint = agent.filter(|_| typing).and_then(|_| composer::hint_line(&look.hint));
         let snippets = agent.and_then(|a| composer::snippet_row(a, &p.leaf.id, &look.snippets, &self.controls, cx));
         let chips = agent.zip(agent.and_then(|a| self.attachments.get(&self.keys.of(a)))).filter(|(_, tray)| !tray.is_empty()).map(|(a, tray)| composer::attachment_chips(a, tray, box_w - 2. * PAD, || title::symbol(&self.symbols, "doc", 14., crate::racks::TEXT_SECONDARY), &self.controls, cx));
@@ -3348,8 +3366,8 @@ impl Client {
         };
         let ring = agent.map(|a| context_ring(&p.leaf.id, a, t, raw, extras.figure, &self.controls, cx));
         let over = cx.has_active_drag() && agent.is_some_and(|a| self.file_drag.as_ref().is_some_and(|(held, _)| held == a));
-        let room = fit.height + footer.height + STACK_GAPS + card_h + list_h + chips_h + tasks.height;
-        (chat_foot(&p.leaf.id, agent, body, room, card, list, tasks.strip, Attach { hint, snippets, chips, plus, over }, Composer { width: box_w - 2. * PAD, fit, input, error, muted, config, ring, mic, stop, voice, hidden: slot == crate::voice::Slot::Hidden }, footer, &self.controls, cx), room)
+        let room = composer_h + footer.height + STACK_GAPS + card_h + list_h + chips_h + tasks.height;
+        (chat_foot(&p.leaf.id, agent, body, room, card, list, tasks.strip, Attach { hint, snippets, chips, plus, over }, Composer { width: box_w - 2. * PAD, fit, input, error, muted, config, ring, mic, stop, voice, hidden: slot == crate::voice::Slot::Hidden, covered: expanded }, footer, &self.controls, cx), room)
     }
     /// Draw `part` of pane `pane`, for its cached view, and the room it takes when it is a chat's
     /// foot: what it records while drawing replaces what it recorded last time it drew.
@@ -4151,6 +4169,8 @@ struct Composer<'a> {
     voice: Option<gpui::AnyElement>,
     /// Voice mode talks to another agent: this pane draws no composer.
     hidden: bool,
+    /// An expanded request card stands where it was.
+    covered: bool,
 }
 
 /// A chat's composer with the draft, what stands above it and the footer, at the bottom of a body
@@ -4189,7 +4209,7 @@ fn chat_foot(pane: &str, agent: Option<&str>, height: f32, room: f32, card: Opti
                 round: composer.stop.map(IntoElement::into_any_element),
                 draft_mark: agent.map(|a| recorded(a, "draft", controls).into_any_element()),
                 box_mark: agent.map(|a| recorded(a, "composer", controls).into_any_element()),
-            }).mt(px(COMPOSER_ABOVE))), cx)))
+            }).mt(px(COMPOSER_ABOVE))), cx).when(composer.covered, |d| d.h(px(0.)).overflow_hidden())))
         .child(footer_row(agent.unwrap_or(""), footer, controls))));
     // `interface.font.*` stops at a chat: its composer and cards are measured in these points.
     div().child(rem::RemScope::new(px(CHAT_PANE_REM)).w_full().font_family(".SystemUIFont").child(body))

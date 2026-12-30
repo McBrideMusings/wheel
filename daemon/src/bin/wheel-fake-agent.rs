@@ -57,7 +57,7 @@
 //!   `can_use_tool` request suggesting a rule that allows Bash for the session, and reports
 //!   `permission: <allow|deny>`, followed by ` always` when the answer took the rule; "described"
 //!   adds `description`, `decision_reason` and `blocked_path` to the request and the input's
-//!   `description`; "nosuggest" omits `permission_suggestions`; "twice" asks a second command
+//!   `description`; "long" asks for a many-line command with one very long line; "nosuggest" omits `permission_suggestions`; "twice" asks a second command
 //!   (`rm -rf dist`) and reports `permission again: <answer>`, or `skipped` when a rule from an
 //!   earlier "always" answer in the same turn covers it, as Claude Code treats a session rule; a line
 //!   "finish when <file>" keeps an answered call running until the file exists;
@@ -683,7 +683,10 @@ async fn answer(turn: &mut Turn, args: &Args, text: &str) {
         turn.state.rules.lock().unwrap().clear();
         let described = text.contains("described");
         let suggest = !text.contains("nosuggest");
-        let mut calls = vec![("call-1", "rm -rf build", "removed build", "permission")];
+        // "long" asks for a command taller than a card: one very long line and twelve more.
+        let long = format!("rm -rf build/{}\n{}echo end-of-request", "a-rather-long-folder-name/".repeat(12), (1..=12).map(|i| format!("cp out/part-{i} /srv/releases/current/part-{i}\n")).collect::<String>());
+        let command = if text.contains("long") { long.as_str() } else { "rm -rf build" };
+        let mut calls = vec![("call-1", command, "removed build", "permission")];
         if text.contains("twice") {
             calls.push(("call-3", "rm -rf dist", "removed dist", "permission again"));
         }
