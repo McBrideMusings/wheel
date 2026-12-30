@@ -90,6 +90,8 @@ struct Request {
     streaming: bool,
     /// The main frame's document, whose status the pane reports.
     document: bool,
+    /// The page's load it is part of, for a request that ends.
+    load: Option<u64>,
     /// Ends the fetch, once started; a gated one holds a place until it ends.
     fetch: Option<Stop>,
     /// wheeld's status and headers, once they came.
@@ -472,10 +474,11 @@ impl PageScheme {
         let serial = SERIAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let document = document.as_deref() == Some(address.as_str());
         let key = key_of(task);
+        let load = self.ivars().pages.upgrade().filter(|_| !streaming).and_then(|p| p.loading(pane));
         self.ivars()
             .requests
             .borrow_mut()
-            .insert(key, Request { task: task.retain(), page, sent, serial, streaming, document, fetch: None, answer: None, cors, plan, scripts_ready: true, held_end: None, held: vec![] });
+            .insert(key, Request { task: task.retain(), page, sent, serial, streaming, document, load, fetch: None, answer: None, cors, plan, scripts_ready: true, held_end: None, held: vec![] });
         if streaming {
             self.begin(key);
             return;
@@ -705,6 +708,9 @@ impl PageScheme {
         }
         if let Some(Failure::Unreached(error)) = failure {
             self.log(format!("web pane {pane} page {} failed: {error}", shown(&address)));
+            if let (Some(load), Some(pages)) = (r.load, self.ivars().pages.upgrade()) {
+                pages.lost_request(pane, load);
+            }
             // NSURLErrorCannotConnectToHost: the page sees a network failure, as a browser shows one.
             unsafe { r.task.didFailWithError(&url_error(-1004)) };
             return;

@@ -22,9 +22,12 @@ impl PageMarks {
         self.known.extend(marks.iter().map(|(page, mark)| (page.clone(), *mark)));
     }
 
-    /// The pages whose mark moved since this was last called: a view held of one is older than its files.
-    pub fn take_behind(&mut self) -> Vec<String> {
-        let behind = self.known.iter().filter(|(page, mark)| self.acted.get(*page) != Some(mark)).map(|(page, _)| page.clone()).collect();
+    /// The pages whose mark moved since this was last called: a view held of one is older than its files. `source` names
+    /// the pane a mirror shows. wheeld gives a mirror its source's mark, and one made since the source was acted on, so
+    /// never told itself, loaded what was there then.
+    pub fn take_behind(&mut self, source: impl Fn(&str) -> Option<String>) -> Vec<String> {
+        let acted = |page: &str| self.acted.get(page).or_else(|| self.acted.get(&source(page)?));
+        let behind = self.known.iter().filter(|(page, mark)| acted(page) != Some(mark)).map(|(page, _)| page.clone()).collect();
         self.acted.clone_from(&self.known);
         behind
     }
@@ -42,25 +45,41 @@ mod tests {
     fn a_page_is_behind_once_for_each_mark_it_missed() {
         let mut m = PageMarks::default();
         m.listed(&marks(&[("p1", 5)]));
-        assert_eq!(m.take_behind(), ["p1"], "the first list: the caller holds no view yet, or one older than it");
+        assert_eq!(m.take_behind(|_| None), ["p1"], "the first list: the caller holds no view yet, or one older than it");
         m.listed(&marks(&[("p1", 5)]));
-        assert!(m.take_behind().is_empty(), "nothing moved");
+        assert!(m.take_behind(|_| None).is_empty(), "nothing moved");
 
         // Told live, then listed again on the next connection.
         m.told("p1", 6);
-        assert_eq!(m.take_behind(), ["p1"]);
+        assert_eq!(m.take_behind(|_| None), ["p1"]);
         m.listed(&marks(&[("p1", 6)]));
-        assert!(m.take_behind().is_empty());
+        assert!(m.take_behind(|_| None).is_empty());
 
         // Two reloads while nothing could act are one load, and a page first told then is behind too.
         m.told("p1", 7);
         m.told("p1", 8);
         m.told("p2", 8);
-        assert_eq!(m.take_behind(), ["p1", "p2"]);
-        assert!(m.take_behind().is_empty());
+        assert_eq!(m.take_behind(|_| None), ["p1", "p2"]);
+        assert!(m.take_behind(|_| None).is_empty());
 
         // A wheeld that keeps no marks lists none.
         m.listed(&marks(&[]));
-        assert!(m.take_behind().is_empty());
+        assert!(m.take_behind(|_| None).is_empty());
+    }
+
+    #[test]
+    fn a_mirror_made_after_its_sources_reload_is_behind_only_when_the_source_is() {
+        let mirror = |page: &str| (page == "m1").then(|| "p1".to_owned());
+        let mut m = PageMarks::default();
+        m.told("p1", 5);
+        assert_eq!(m.take_behind(mirror), ["p1"]);
+        m.listed(&marks(&[("p1", 5), ("m1", 5)]));
+        assert!(m.take_behind(mirror).is_empty(), "the mirror was made after the reload");
+
+        let mut m = PageMarks::default();
+        m.told("p1", 5);
+        m.take_behind(mirror);
+        m.listed(&marks(&[("p1", 6), ("m1", 6)]));
+        assert_eq!(m.take_behind(mirror), ["m1", "p1"], "both missed one");
     }
 }

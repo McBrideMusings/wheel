@@ -37,6 +37,9 @@ public final class ArtifactEmbeds {
         for embed in live.values { open(embed) }
     }
 
+    /// The pages shown that did not arrive whole.
+    public var cutOff: Set<String> { Set(live.values.filter { $0.web != nil && !$0.load.whole }.compactMap(\.id)) }
+
     /// Load page `page` again in every embed showing it; false when none does.
     public func reload(page: String) -> Bool {
         let shown = live.values.filter { $0.id == page }
@@ -100,7 +103,8 @@ final class ArtifactEmbed: NSObject, WKNavigationDelegate {
     /// How tall the page's document said it is (`EmbedSize`), kept while the view is closed so it opens at that height.
     private(set) var contentHeight: Double?
     @ObservationIgnored private(set) var loads = 0
-    @ObservationIgnored private(set) var status: Int?
+    @ObservationIgnored let load = PageLoad()
+    var status: Int? { load.status }
     @ObservationIgnored private let daemon: PageDaemon
 
     init(pane: String, name: String, cwd: String, daemon: PageDaemon) {
@@ -125,7 +129,7 @@ final class ArtifactEmbed: NSObject, WKNavigationDelegate {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = WKWebsiteDataStore(forIdentifier: store)
         let handler = PageSchemeHandler(pane: id, daemon: daemon)
-        handler.onDocument = { [weak self] code in self?.status = code }
+        handler.load = load
         config.setURLSchemeHandler(handler, forURLScheme: WebPanes.scheme)
         config.userContentController.addUserScript(WKUserScript(source: EmbedSize.script, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
         config.userContentController.add(SizeHandler(embed: self), name: EmbedSize.handlerName)
@@ -171,6 +175,11 @@ final class ArtifactEmbed: NSObject, WKNavigationDelegate {
         loads += 1
         web?.load(URLRequest(url: page))
     }
+
+    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) { load.started() }
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { load.finished() }
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { load.failed(error, in: webView) }
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { load.failed(error, in: webView) }
 
     /// The page stays inside its own folder; a link anywhere else opens in the system's browser.
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {

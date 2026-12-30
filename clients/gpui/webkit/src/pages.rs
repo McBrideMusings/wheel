@@ -37,7 +37,7 @@ use objc2_web_kit::{
     WKUserContentController, WKUserScript, WKUserScriptInjectionTime, WKWebViewConfiguration, WKWebsiteDataStore, WKWindowFeatures,
 };
 use wheel_gpui_core::native::{Answer, Daemon, Frame};
-use wheel_gpui_core::{artifact_page, chat_links::Held, layout::ServedPage, loopback};
+use wheel_gpui_core::{artifact_page, chat_links::Held, layout::ServedPage, loopback, page_load::PageLoad};
 use serde_json::{Map, Value, json};
 use std::{
     cell::{Cell, RefCell},
@@ -184,6 +184,8 @@ struct Page {
     loads: Vec<String>,
     /// Loads that failed, a stopped or replaced one aside: what waits on a load (a shot) stops waiting.
     failures: u32,
+    /// Whether what it shows arrived whole.
+    load: PageLoad,
     reloads: u64,
     /// When the page last loaded again because its content process ended.
     lost_at: Option<Instant>,
@@ -657,6 +659,18 @@ impl Pages {
         }
     }
 
+    /// The load of `pane`'s page a request made now belongs to.
+    pub(crate) fn loading(&self, pane: &str) -> Option<u64> {
+        self.pages.borrow().get(pane).and_then(|p| p.load.loading())
+    }
+
+    /// A request of load `number` of `pane`'s page never reached wheeld.
+    pub(crate) fn lost_request(&self, pane: &str, number: u64) {
+        if let Some(page) = self.pages.borrow_mut().get_mut(pane) {
+            page.load.lost(number);
+        }
+    }
+
     pub(crate) fn log(&self, line: String) {
         let mut logs = self.logs.borrow_mut();
         logs.push_back(line);
@@ -812,7 +826,7 @@ impl Pages {
         });
         self.pages
             .borrow_mut()
-            .insert(pane.to_owned(), Page { view, delegate, browser: model, artifact: None, embedded: false, server: server.map(str::to_owned), url: url.to_owned(), loads: vec![], failures: 0, reloads: 0, lost_at: None, status: None, text: None, subframes: vec![] });
+            .insert(pane.to_owned(), Page { view, delegate, browser: model, artifact: None, embedded: false, server: server.map(str::to_owned), url: url.to_owned(), loads: vec![], failures: 0, load: PageLoad::default(), reloads: 0, lost_at: None, status: None, text: None, subframes: vec![] });
         if browser {
             self.go(pane, url);
         } else if let (Some(view), Some(target)) = (self.view(pane), url_of(url)) {
@@ -849,7 +863,7 @@ impl Pages {
         slot.addSubview(&view);
         self.pages
             .borrow_mut()
-            .insert(key.to_owned(), Page { view, delegate, browser: None, artifact: None, embedded: true, server: server.map(str::to_owned), url: url.to_owned(), loads: vec![], failures: 0, reloads: 0, lost_at: None, status: None, text: None, subframes: vec![] });
+            .insert(key.to_owned(), Page { view, delegate, browser: None, artifact: None, embedded: true, server: server.map(str::to_owned), url: url.to_owned(), loads: vec![], failures: 0, load: PageLoad::default(), reloads: 0, lost_at: None, status: None, text: None, subframes: vec![] });
         if let (Some(view), Some(target)) = (self.view(key), url_of(url)) {
             unsafe { drop(view.loadRequest(&NSURLRequest::requestWithURL(&target))) };
         }
@@ -907,7 +921,7 @@ impl Pages {
         let url = artifact_page::page_url(id, path);
         self.pages.borrow_mut().insert(
             pane.to_owned(),
-            Page { view, delegate, browser: None, artifact: Some(Artifact { key, id: id.to_owned(), path: path.clone(), store, scheme }), embedded: false, server: daemon.server.clone(), url: url.clone(), loads: vec![], failures: 0, reloads: 0, lost_at: None, status: None, text: None, subframes: vec![] },
+            Page { view, delegate, browser: None, artifact: Some(Artifact { key, id: id.to_owned(), path: path.clone(), store, scheme }), embedded: false, server: daemon.server.clone(), url: url.clone(), loads: vec![], failures: 0, load: PageLoad::default(), reloads: 0, lost_at: None, status: None, text: None, subframes: vec![] },
         );
         self.load_page(pane);
     }
@@ -1164,6 +1178,9 @@ impl Pages {
 
     fn started(&self, pane: &str) {
         let Some(view) = self.view(pane) else { return };
+        if let Some(page) = self.pages.borrow_mut().get_mut(pane) {
+            page.load.started();
+        }
         self.with_browser(pane, |_, b| {
             b.download_asked = b.next_asked;
             // WebKit has made Back's or Forward's entry current already.
@@ -1212,6 +1229,9 @@ impl Pages {
             let line = format!("web pane {pane} stays blank: its web content process ended again within 10 s of reloading");
             eprintln!("wheel-gpui: {line}");
             self.log(line);
+            if let Some(page) = self.pages.borrow_mut().get_mut(pane) {
+                page.load.blank();
+            }
             return;
         }
         if let Some(page) = self.pages.borrow_mut().get_mut(pane) {
@@ -1355,6 +1375,7 @@ impl Pages {
         let title = unsafe { view.title() }.map(|t| t.to_string()).unwrap_or_default();
         if let Some(page) = self.pages.borrow_mut().get_mut(pane) {
             page.loads.push(title.clone());
+            page.load.finished();
             if page.browser.is_some() {
                 let status = page.status.map_or("-".into(), |s| s.to_string());
                 self.log(format!("browser pane {pane} loaded {}, status {status}, title \"{title}\"", page.url));
@@ -1382,6 +1403,10 @@ impl Pages {
         let stopped = (domain == "NSURLErrorDomain" && code == -999) || (domain == "WebKitErrorDomain" && code == 102);
         if !stopped && let Some(page) = self.pages.borrow_mut().get_mut(pane) {
             page.failures += 1;
+        }
+        // Stopped with no other load taking its place: the page before it is still there.
+        if stopped && self.view(pane).is_some_and(|v| !unsafe { v.isLoading() }) && let Some(page) = self.pages.borrow_mut().get_mut(pane) {
+            page.load.finished();
         }
         if !self.is_browser(pane) {
             if provisional {
@@ -1911,7 +1936,7 @@ impl Pages {
             .map(|(id, p)| {
                 let focused = platform::focused(first_responder, &p.view);
                 let mut entry = json!({"kind": if p.browser.is_some() { "browser" } else { "web" }, "focused": focused,
-                    "view_identity": format!("{:p}", Retained::as_ptr(&p.view)), "url": p.url, "loads": p.loads, "failures": p.failures, "reloads": p.reloads,
+                    "view_identity": format!("{:p}", Retained::as_ptr(&p.view)), "url": p.url, "loads": p.loads, "failures": p.failures, "whole": p.load.whole() && p.status.is_none_or(|s| s < 400), "reloads": p.reloads,
                     "status": p.status, "text": p.text.clone().unwrap_or_default(),
                     "web_pid": platform::process_id(&p.view, false), "gpu_pid": platform::process_id(&p.view, true)});
                 if let Some(a) = &p.artifact {

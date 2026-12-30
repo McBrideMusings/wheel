@@ -15,10 +15,13 @@ public struct PageMarks {
     }
 
     /// `status` listed every mark: the pages whose mark is not the one last acted on. A view held of one is older than its
-    /// files. One that lists none comes from a wheeld that keeps none, or that told no page to reload.
-    public mutating func listed(_ marks: [String: UInt64]) -> Set<String> {
-        let behind = marks.filter { acted[$0.key] != $0.value }
-        acted.merge(behind) { $1 }
+    /// files. One that lists none comes from a wheeld that keeps none, or that told no page to reload. `source` names the
+    /// pane a mirror shows: wheeld gives a mirror its source's mark, and one made since the source was acted on, so never
+    /// told itself, loaded what was there then.
+    public mutating func listed(_ marks: [String: UInt64], source: (String) -> String? = { _ in nil }) -> Set<String> {
+        let acted = acted
+        let behind = marks.filter { page, mark in (acted[page] ?? source(page).flatMap { acted[$0] }) != mark }
+        self.acted.merge(behind) { $1 }
         return Set(behind.keys)
     }
 }

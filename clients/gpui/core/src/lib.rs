@@ -27,6 +27,7 @@ pub mod menubar;
 pub mod agent_motion;
 pub mod motion;
 pub mod native;
+pub mod page_load;
 pub mod page_marks;
 pub mod pairing;
 pub mod pane_picker;

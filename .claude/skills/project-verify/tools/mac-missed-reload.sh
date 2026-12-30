@@ -151,16 +151,31 @@ stays script "the script keeps running"
 shot missed-stopped
 
 echo "--- 4: nothing changed while wheeld was stopped"
+# Made after its source's last reload: it holds the page as it is now.
+LATE="$(w pane mirror "$WEB" --space "$SPACE")"
+late() { echo "$(asked "web pane $LATE page .*/ -> 200") $(js "$LATE" document.title)"; }
+check "a mirror made now loads" poll 20 is late "1 v4"
 mark_all
 restart_daemon
 check "the app is connected again" back_up
 stays web "the web pane loads nothing"
 stays mirror "its mirror loads nothing"
+eq "a mirror made after the last reload loads nothing" "$(late)" "1 v4"
 stays folder "the plugin's page loads nothing"
 stays browser "the browser loads nothing"
 stays script "the script keeps running"
 echo '"after"' | w artifact data "$WEB" - >/dev/null || fail "artifact data"
 check "a page that stayed still gets its live data" poll 15 is 'js "$WEB" document.body.dataset.value' after
+
+echo "--- a load cut off by wheeld's stop, with nothing changed"
+mark_all
+stop_daemon
+wait_st '.connection != "connected"' 20 || fail "the app sees wheeld stop"
+js "$WEB" 'location.reload()' >/dev/null; sleep 1
+start_daemon "${DARGS[@]}"
+check "the app is connected again" back_up
+loaded_since web 1 v4 "the page whose load failed loads again once"
+stays mirror "its mirror, which loaded whole, loads nothing"
 
 fi
 if part parked; then

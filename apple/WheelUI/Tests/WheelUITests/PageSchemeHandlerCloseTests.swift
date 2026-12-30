@@ -8,7 +8,7 @@ import WheelKit
 
 /// A stand-in wheeld for one artifact page: `/artifacts/p1/` is a page that opens its event stream, and
 /// `/artifacts/p1/.wheel/events` is that stream, held open until the client closes it. It counts the streams open now
-/// and signals `changes` when that count changes.
+/// and signals `changes` when that count changes. `data.js` is refused with a closed connection while `losesData` is set.
 private final class StandIn: @unchecked Sendable {
     let port: UInt16
     let changes = Changes()
@@ -16,6 +16,7 @@ private final class StandIn: @unchecked Sendable {
     private let lock = NSLock()
     private var open = 0
     private var opened = 0
+    private var loses = false
 
     init() throws {
         let fd = socket(AF_INET, SOCK_STREAM, 0)
@@ -38,6 +39,7 @@ private final class StandIn: @unchecked Sendable {
         }
     }
 
+    var losesData: Bool { get { lock.withLock { loses } } set { lock.withLock { loses = newValue } } }
     var streams: (open: Int, opened: Int) { lock.withLock { (open, opened) } }
 
     private func write(_ fd: Int32, _ text: String) {
@@ -58,8 +60,11 @@ private final class StandIn: @unchecked Sendable {
             while read(fd, &buffer, buffer.count) > 0 {}
             lock.withLock { open -= 1 }
             changes.signal()
+        } else if head.hasPrefix("GET /artifacts/p1/data.js") {
+            if losesData { return }
+            write(fd, "HTTP/1.1 200 OK\r\nContent-Type: text/javascript\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
         } else {
-            let page = "<html><body>page<script>new EventSource('.wheel/events').onmessage = (e) => { document.title = e.data }</script></body></html>"
+            let page = "<html><body>page<script src='data.js'></script><script>new EventSource('.wheel/events').onmessage = (e) => { document.title = e.data }</script></body></html>"
             write(fd, "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: \(page.utf8.count)\r\nConnection: close\r\n\r\n\(page)")
         }
     }
@@ -121,6 +126,33 @@ private final class StandIn: @unchecked Sendable {
         web = nil
         #expect(await changes.until { sent.last == .pageUnwatch(req: nil, pane: "p1") }, "the watch was not stopped: \(sent)")
         #expect(feed.streams("p1") == 0)
+    }
+
+    /// WebKit finishes a page's load when its script was lost with the connection: the embed says the page was cut off, and
+    /// loads whole when it is loaded again.
+    @Test func aPageThatLostItsScriptIsCutOff() async throws {
+        let server = try StandIn()
+        server.losesData = true
+        let daemon = PageDaemon()
+        daemon.url = URL(string: "ws://127.0.0.1:\(server.port)/ws")
+        daemon.token = "t"
+        let changes = Changes()
+        var asked: UInt64?
+        let embeds = ArtifactEmbeds(daemon: daemon, send: { if case let .pluginEmbed(req, _, _) = $0 { asked = req } }, nextReq: { 1 })
+        let embed = ArtifactEmbed(pane: "p9", name: "site", cwd: "/tmp", daemon: daemon)
+        embeds.appear(embed)
+        #expect(embeds.cutOff.isEmpty, "it holds no page yet")
+        embeds.handle(.pluginEmbed(req: try #require(asked), pane: "p9", artifact: "site", scope: .project, id: "p1"))
+        let web = try #require(embed.web)
+        let watch = web.observe(\.isLoading) { _, _ in changes.signal() }
+        #expect(await changes.until { embed.load.loading == nil }, "the load never finished")
+        #expect(embeds.cutOff == ["p1"])
+
+        server.losesData = false
+        #expect(embeds.reload(page: "p1"))
+        #expect(await changes.until { embeds.cutOff.isEmpty }, "the second load is not whole")
+        watch.invalidate()
+        embed.close()
     }
 }
 #endif

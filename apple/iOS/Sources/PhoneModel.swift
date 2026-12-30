@@ -729,7 +729,7 @@ final class PhoneModel {
         client.onConnect = { [weak self] status in
             // A pairing the Keychain refused is closed by now: nothing of its server is drawn.
             guard let self, generation == mine else { return }
-            handle(status)
+            handle(status, connecting: true)
             registerPush()
             registerActivities()
             sendIslandAnswers()
@@ -831,7 +831,8 @@ final class PhoneModel {
         if case .busy = chats[agent]?.state { true } else { false }
     }
 
-    private func handle(_ msg: ServerMsg) {
+    /// `connecting`: the first status of a new connection.
+    private func handle(_ msg: ServerMsg, connecting: Bool = false) {
         // Until a code's pairing is kept, its server's broadcasts are not drawn over what this model
         // holds, which may be another server's; the first status carries the layout.
         if trying != nil { if case .paired = msg {} else { return } }
@@ -870,8 +871,11 @@ final class PhoneModel {
             syncViewLinks()
             let heldFiles = Array(filesPanes.values)
             // Before the layout makes new pages, which load what is there now.
-            let behind = pageMarks.listed(reloads)
+            // And each page the last connection did not bring whole: its mark was acted on when that load began.
+            let cutOff = connecting ? pagesCutOff : []
+            let behind = pageMarks.listed(reloads) { mirror($0)?.source }
             behind.forEach(reloadShown)
+            cutOff.subtracting(behind).forEach(loadAgain)
             reportedView = nil
             // This connection's reqs start over, and the offer may now hold `plugin_ls`.
             forgetListingRequests()
@@ -2714,6 +2718,17 @@ final class PhoneModel {
     /// Send `pane_reload` for `source`: wheeld tells it and its mirrors to reload.
     func reload(_ source: String) {
         menuOp { .paneReload(req: $0, pane: source) }
+    }
+    /// The artifact pages held, in panes, cards and plugins' embeds, that did not arrive whole.
+    private var pagesCutOff: Set<String> {
+        let held = [webPanes, cardPages].flatMap { $0.filter { !$0.value.load.whole }.keys }
+        return (artifactEmbeds?.cutOff ?? []).union(held)
+    }
+    private func loadAgain(_ page: String) {
+        Log.info("reload: \(page) was cut off by the last connection's end")
+        webPanes[page]?.reload()
+        cardPages[page]?.reload()
+        _ = artifactEmbeds?.reload(page: page)
     }
     /// Load what this phone holds for `page` again: its page, in a pane, a card or a plugin's embed, its plugin script,
     /// its file tree and file (unsaved edits kept), or the settings.

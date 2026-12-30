@@ -31,4 +31,17 @@ struct PageMarksTests {
             #expect(unmarked)
         }
     }
+
+    @Test func aMirrorMadeAfterItsSourcesReloadIsBehindOnlyWhenTheSourceIs() {
+        let source = { (page: String) in page == "m1" ? "p1" : nil }
+        var marks = PageMarks()
+        _ = marks.told("p1", mark: 5)
+        let made = marks.listed(["p1": 5, "m1": 5], source: source)
+        #expect(made.isEmpty, "the mirror was made after the reload")
+
+        var away = PageMarks()
+        _ = away.told("p1", mark: 5)
+        let missed = away.listed(["p1": 6, "m1": 6], source: source)
+        #expect(missed == ["p1", "m1"], "both missed one")
+    }
 }

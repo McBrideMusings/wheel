@@ -51,8 +51,8 @@ public final class PageSchemeHandler: NSObject, WKURLSchemeHandler {
     private let pane: String
     private let daemon: PageDaemon
     private let loopback: Bool
-    /// Told the status of each page the pane's main frame loads.
-    public var onDocument: ((Int) -> Void)?
+    /// What the page's requests are part of, told of each document's status and each request that got no answer.
+    public var load: PageLoad?
     /// A loopback response came back (it may have set cookies): its owner refreshes the page's
     /// `document.cookie` from the store.
     public var onCookies: (() -> Void)?
@@ -379,16 +379,17 @@ public final class PageSchemeHandler: NSObject, WKURLSchemeHandler {
             ? Jar(store: webView.configuration.websiteDataStore, mac: Self.macPage(of: page), credentials: credentials, context: context) : nil
         serial += 1
         let mine = serial
+        let loading = load?.loading
+        // The page's event stream, any `EventSource` a loopback page opens (it asks for
+        // `text/event-stream`) and a live stream (`.wheel/stream.js` asks for its type)
+        // never complete, so they are handed over as they arrive; every other response is
+        // held whole so its length is known.
+        let accept = sent.value(forHTTPHeaderField: "Accept") ?? ""
+        let streaming = target.path.hasSuffix("/.wheel/events")
+            || accept.contains("text/event-stream") || accept.contains(Self.liveStream)
         let work = Task { @MainActor [weak self] in
             defer { if self?.running[key]?.serial == mine { self?.running.removeValue(forKey: key) } }
             do {
-                // The page's event stream, any `EventSource` a loopback page opens (it asks for
-                // `text/event-stream`) and a live stream (`.wheel/stream.js` asks for its type)
-                // never complete, so they are handed over as they arrive; every other response is
-                // held whole so its length is known.
-                let accept = sent.value(forHTTPHeaderField: "Accept") ?? ""
-                let streaming = target.path.hasSuffix("/.wheel/events")
-                    || accept.contains("text/event-stream") || accept.contains(Self.liveStream)
                 guard !Task.isCancelled else { return }
                 let reply: Reply
                 if let feed {
@@ -428,7 +429,7 @@ public final class PageSchemeHandler: NSObject, WKURLSchemeHandler {
                     return
                 }
                 UILog.info("web pane \(pane) page \(shown) -> \(reply.status), \(streaming ? "streaming" : "\(held.count) bytes")")
-                if task.request.mainDocumentURL == page { self?.onDocument?(reply.status) }
+                if task.request.mainDocumentURL == page { self?.load?.status = reply.status }
                 task.didReceive(answer)
                 if streaming, !(answer.value(forHTTPHeaderField: "Content-Type") ?? "").hasPrefix("text/event-stream") {
                     for try await chunk in reply.body {
@@ -456,6 +457,7 @@ public final class PageSchemeHandler: NSObject, WKURLSchemeHandler {
             } catch {
                 guard !Task.isCancelled else { return }
                 UILog.info("web pane \(pane) page \(shown) failed: \(WebPanes.describe(error))")
+                if let loading, !streaming { self?.load?.lost(in: loading) }
                 task.didFailWithError(error)
             }
         }

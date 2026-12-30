@@ -319,6 +319,8 @@ impl Address {
     async fn connect(&self, tls: Option<rustls::ClientConfig>) -> Result<Box<dyn Io>, String> {
         let connect = |e: std::io::Error| format!("connect to {}: {e}", self.with_port);
         let tcp = tokio::net::TcpStream::connect(&self.with_port).await.map_err(connect)?;
+        // A page's event stream only reads, so a wheeld that vanished without closing is found by the kernel's keepalive.
+        crate::net::keep_alive(&tcp).map_err(connect)?;
         Ok(match tls {
             None if self.secure => return Err("a wss:// address needs a TLS configuration".into()),
             None => Box::new(tcp),

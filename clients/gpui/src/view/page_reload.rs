@@ -23,7 +23,8 @@ impl Client {
         if self.parked || self.link != Link::Up {
             return;
         }
-        for page in self.page_marks.take_behind() {
+        let spaces = &self.spaces;
+        for page in self.page_marks.take_behind(|p| spaces.shown_pane(p)?.mirror.as_ref().map(|m| m.source.clone())) {
             self.reload_shown(&page);
         }
     }
@@ -52,41 +53,27 @@ impl Client {
         }
     }
 
-    /// A new connection, to `next`: close each page that did not load whole, and every page when the address or token it
-    /// fetches with is another. The next frame opens them again.
+    /// A new connection, to `next`: close each page that did not arrive whole, in a pane, a card or a plugin's embed, and
+    /// every pane's page when the address or token it fetches with is another. The next frame opens them again.
     pub(super) fn close_lost_views(&mut self, next: &Endpoint) {
         let status = self.native.status();
+        let whole = |id: &str| status["panes"][id]["whole"].as_bool();
         let same = next.daemon() == self.endpoint.daemon();
-        let lost: Vec<String> = self.opened.keys().filter(|id| !same || !loaded_whole(&status["panes"][id.as_str()])).cloned().collect();
+        let lost: Vec<String> = self.opened.keys().filter(|id| !same || whole(id) != Some(true)).cloned().collect();
         for id in lost {
             self.native.close(&id);
             self.opened.remove(&id);
         }
-    }
-}
-
-/// Whether a page's entry in the pane host's status has loaded, with no load failed, refused or still running.
-fn loaded_whole(page: &serde_json::Value) -> bool {
-    page["loads"].as_array().is_some_and(|l| !l.is_empty()) && page["failures"] == 0 && page["loading"] != true && page["status"].as_u64().is_none_or(|s| s < 400)
-}
-
-#[cfg(test)]
-mod tests {
-    use serde_json::json;
-
-    #[test]
-    fn only_a_page_that_loaded_whole_outlives_its_connection() {
-        let page = |change: serde_json::Value| {
-            let mut page = json!({"loads": ["v1"], "failures": 0, "status": 200});
-            page.as_object_mut().unwrap().extend(change.as_object().unwrap().clone());
-            super::loaded_whole(&page)
-        };
-        assert!(page(json!({})));
-        assert!(page(json!({"loading": false, "status": null})));
-        assert!(!page(json!({"loads": []})), "cut off before it loaded");
-        assert!(!page(json!({"failures": 1})), "a later load failed");
-        assert!(!page(json!({"loading": true})));
-        assert!(!page(json!({"status": 502})), "the page shows a refusal");
-        assert!(!super::loaded_whole(&serde_json::Value::Null));
+        // A map or video embed has no page, so no `whole`.
+        let lost: Vec<String> = self.card_views.keys().filter(|id| whole(id) == Some(false)).cloned().collect();
+        for id in lost {
+            self.native.close(&id);
+            self.card_views.remove(&id);
+        }
+        let lost: Vec<String> = self.embed_slots.keys().filter(|key| whole(key) == Some(false)).cloned().collect();
+        for key in lost {
+            self.native.close_embed(&key);
+            self.embed_slots.remove(&key);
+        }
     }
 }

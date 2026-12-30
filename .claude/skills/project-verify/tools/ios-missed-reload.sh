@@ -113,11 +113,16 @@ stays script "the script keeps running"
 shot stopped
 
 echo "--- 4: nothing changed while wheeld was stopped"
+# Made after its source's last reload: it holds the page as it is now.
+LATE="$(w pane mirror "$WEB" --space "$SPACE")"
+late() { page "$LATE"; }
+check "a mirror made now loads" poll 20 is late "1 2"
 mark_all
 stop_daemon
 reconnects start_daemon "${DARGS[@]}"
 stays web "the web pane loads nothing"
 stays mirror "its mirror loads nothing"
+eq "a mirror made after the last reload loads nothing" "$(late)" "1 2"
 stays browser "the browser loads nothing"
 stays script "the script keeps running"
 
