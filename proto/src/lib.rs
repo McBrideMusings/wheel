@@ -47,7 +47,7 @@ pub const DEFAULT_INSTANCE: &str = "wheel";
 /// The protocol this build speaks, which `status` reports as `protocol` (1 when absent): a label
 /// for logs and reports. No client decides anything from it; what a client may send is the
 /// server's `ops`, and whether it can connect is `compat` (ADR-0050).
-pub const PROTOCOL_VERSION: u32 = 59;
+pub const PROTOCOL_VERSION: u32 = 60;
 
 /// The largest body `PUT /render/<id>` takes, and the file limit of `PUT /uploads/<pane>/<name>`
 /// (protocol 3) while `uploads.file_limit` is not set: 100 MB.
@@ -2993,6 +2993,12 @@ pub enum ServerMsg {
         /// One per web pane whose folder is watched, sorted by pane.
         #[serde(default)]
         watches: Vec<WatchInfo>,
+        /// The mark of each page's last `pane_reload`, by pane or page id; a page never told to
+        /// reload is absent. A client keeps the mark each page it holds was loaded at, and loads
+        /// again one whose mark here differs: that reload was sent while the client could not act
+        /// on it. `PROTOCOL_VERSION` 60.
+        #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+        reloads: std::collections::BTreeMap<String, u64>,
         /// One per web pane whose artifact declares a refresh command, sorted by pane.
         #[serde(default)]
         refreshes: Vec<RefreshInfo>,
@@ -3397,6 +3403,10 @@ pub enum ServerMsg {
     /// its script again from the top with no state kept, both only on `pane_reload`.
     PaneReload {
         pane: String,
+        /// The page's mark from now on, as `status` lists it in `reloads`; 0 from a wheeld that
+        /// keeps none.
+        #[serde(default)]
+        mark: u64,
     },
     /// Sent to every connection when an artifact's entry is deleted (`artifact_remove`, or the
     /// sweep of an artifact whose lifetime is over). `cwd` is the directory of the space whose

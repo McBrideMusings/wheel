@@ -11,7 +11,6 @@ use std::sync::Arc;
 use axum::http::{header, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use notify::{EventKind, RecursiveMode, Watcher};
-use wheel_proto::ServerMsg;
 
 use crate::server::AppState;
 
@@ -101,7 +100,7 @@ fn rewatch(watcher: &mut crate::fswatch::Handle, dir: &Path, linked: &mut BTreeS
 }
 
 /// What each file a page can fetch from `dir` holds now.
-fn snapshot(dir: &Path) -> BTreeMap<String, [u8; 32]> {
+fn snapshot(dir: &Path) -> BTreeMap<String, String> {
     std::fs::read_dir(dir)
         .into_iter()
         .flatten()
@@ -109,7 +108,7 @@ fn snapshot(dir: &Path) -> BTreeMap<String, [u8; 32]> {
         .filter_map(|entry| {
             let name = entry.file_name().into_string().ok()?;
             let digest = crate::web::digest(&self::entry(dir, &name)?)?;
-            Some((name, digest))
+            Some((name, crate::web::hex(&digest)))
         })
         .collect()
 }
@@ -161,8 +160,9 @@ impl AppState {
             .into_response()
     }
 
-    /// Forget what pane `pane`'s page linked: the pane shows something else now, or is gone.
+    /// Forget what pane `pane`'s page linked and held: the pane shows something else now, or is gone.
     pub(crate) fn forget_page_links(&self, pane: &str) {
+        self.page_reloads.forget_shown(pane);
         let mut links = self.page_links.lock().unwrap();
         if links.remove(pane).is_some() {
             self.save_page_links(&links);
@@ -208,7 +208,7 @@ impl AppState {
         };
         let mut linked = BTreeSet::new();
         rewatch(&mut watcher, &dir, &mut linked);
-        let mut held = snapshot(&dir);
+        self.page_files_changed(&dir);
         let state = self.me.clone();
         tokio::spawn(async move {
             while rx.recv().await.is_some() {
@@ -219,27 +219,22 @@ impl AppState {
                     tracing::warn!(folder = %dir.display(), error = %e, "could not write the page files back");
                 }
                 rewatch(&mut watcher, &dir, &mut linked);
-                let now = snapshot(&dir);
-                let changed: BTreeSet<&String> = held
-                    .keys()
-                    .chain(now.keys())
-                    .filter(|name| held.get(*name) != now.get(*name))
-                    .collect();
-                if !changed.is_empty() {
-                    state.reload_linkers(&changed);
-                }
-                held = now;
+                state.page_files_changed(&dir);
             }
         });
     }
 
-    fn reload_linkers(&self, changed: &BTreeSet<&String>) {
-        let links = self.page_links.lock().unwrap();
-        for (pane, names) in links.iter() {
-            if let Some(file) = names.iter().find(|n| changed.contains(n)) {
-                tracing::info!(%pane, %file, "pane reload: a page file changed");
-                let _ = self.global.send(ServerMsg::PaneReload { pane: pane.clone() });
-            }
+    /// Reload the pages that link a file in `dir` that differs from what it last held, before this
+    /// wheeld ran included.
+    fn page_files_changed(&self, dir: &Path) {
+        let now = snapshot(dir);
+        let links = self.page_links.lock().unwrap().clone();
+        let pages: Vec<_> = links.into_iter().map(|(pane, names)| {
+            let mirrors = self.mirrors_of(&pane);
+            (pane, names, mirrors)
+        }).collect();
+        for (pane, file) in self.page_reloads.page_files(now, &pages) {
+            tracing::info!(%pane, %file, "pane reload: a page file changed");
         }
     }
 

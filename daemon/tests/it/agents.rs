@@ -7199,7 +7199,7 @@ async fn a_card_names_a_pane_or_an_artifact_and_lands_in_the_transcript() {
     std::fs::write(dir.join(".wheel/artifacts/board/index.html"), "<p>changed</p>").unwrap();
     let reloaded = tokio::time::timeout(common::HANG, async {
         loop {
-            if let ServerMsg::PaneReload { pane } = recv(&mut ws).await {
+            if let ServerMsg::PaneReload { pane, .. } = recv(&mut ws).await {
                 if pane == *id {
                     break;
                 }

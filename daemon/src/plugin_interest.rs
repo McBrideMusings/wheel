@@ -33,7 +33,7 @@ struct Reads {
     /// Each link its manifest, a script, a module or a page's files go through, and where it ends.
     links: HashSet<PathBuf>,
     /// The paths below lower-cased, as macOS opens a path whatever its case: each pane's and
-    /// view's script, the pages' patterns with the folder each starts in, and the `[backend]
+    /// view's script, the pages' and their backend's patterns with the folder each starts in, and the `[backend]
     /// watch` of a package that previews links.
     scripts: Vec<PathBuf>,
     patterns: Vec<(PathBuf, String)>,
@@ -167,7 +167,11 @@ impl Reads {
             let mut left = MODULE_ENTRIES;
             file_links(root, 0, &mut left, skipped_folder, ".luau", &mut reads.links);
         }
-        let patterns: BTreeSet<String> = info.panes.iter().flat_map(|p| page_patterns(&package, p)).collect();
+        let mut patterns: BTreeSet<String> = info.panes.iter().flat_map(|p| page_patterns(&package, p)).collect();
+        // A page is as old as the backend that serves it, which watches its files only once it ran.
+        if info.panes.iter().any(|p| p.page.is_some()) {
+            patterns.extend(info.backend.iter().flat_map(|b| b.watch.iter().cloned()));
+        }
         for pattern in &patterns {
             // A link inside the package is covered by the package; one that leaves it is not.
             let dir = root.join(pattern_start(pattern));

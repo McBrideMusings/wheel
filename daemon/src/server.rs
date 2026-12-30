@@ -382,6 +382,8 @@ pub struct AppState {
     pub(crate) title_buttons: Mutex<crate::title_buttons::Buttons>,
     /// Which page files each pane's page fetched (`page_files.rs`).
     pub(crate) page_links: Mutex<crate::page_files::PageLinks>,
+    /// When each page was last told to reload (`page_reloads.rs`).
+    pub(crate) page_reloads: Arc<crate::page_reloads::PageReloads>,
     /// What each space's `[strip] command` last printed, by space id (`strip.rs`).
     pub(crate) strips: Mutex<HashMap<String, wheel_proto::StripText>>,
     /// Whether a forced usage read is running, which `wheel.usage` carries as `reading`.
@@ -546,6 +548,7 @@ impl AppState {
         }
         let (global, _) = broadcast::channel(1024);
         let status_events = Mutex::new(Some(global.subscribe()));
+        let page_reloads = Arc::new(crate::page_reloads::PageReloads::load(&instance_dir, global.clone()));
         let devices = crate::devices::Devices::load(&instance_dir);
         let (revoked, _) = broadcast::channel(16);
         let (stopping, _) = broadcast::channel(1);
@@ -679,6 +682,7 @@ impl AppState {
             context_reports: Mutex::new(Default::default()),
             console: Mutex::new(Default::default()),
             page_links: Mutex::new(Default::default()),
+            page_reloads,
             conversation_reports: Mutex::new(Default::default()),
         })
     }
@@ -1539,6 +1543,7 @@ impl AppState {
             layout_rev,
             requests,
             watches: self.watches(),
+            reloads: self.reload_marks(),
             refreshes: self.refreshes().await,
             usage_board: Box::new(self.usage_board()),
             title_buttons: self.title_button_lists().await,

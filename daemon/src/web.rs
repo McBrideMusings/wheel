@@ -23,7 +23,7 @@ use tower_http::services::ServeFile;
 use notify::{EventKind, RecursiveMode, Watcher};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
-use wheel_proto::{plain_name, ArtifactRef, Node, PaneKind, ServerMsg, WatchInfo, WatchRole};
+use wheel_proto::{plain_name, ArtifactRef, Node, PaneKind, WatchInfo, WatchRole};
 
 use crate::server::{AppState, Listener};
 
@@ -170,6 +170,8 @@ struct Seen {
     files: BTreeMap<PathBuf, Option<[u8; 32]>>,
     /// Some file under the folder is not in `files`, so one gone unrecorded may have been shown.
     partial: bool,
+    /// The folder, for [`Seen::digest`] to walk when not every file is in `files`.
+    folder: Option<(Target, WatchRole)>,
 }
 
 impl Seen {
@@ -184,7 +186,7 @@ impl Seen {
     /// What the folder of `target` holds now. A file changed at or after `shown` is not known: the
     /// page may have loaded what it held before. None for a page about to be told to reload.
     fn of(target: &Target, role: WatchRole, shown: Option<SystemTime>) -> Seen {
-        let mut seen = Seen::default();
+        let mut seen = Seen { folder: Some((target.clone(), role)), ..Seen::default() };
         if !target.waiting {
             seen.weigh(target, role, &target.path, shown.map(|at| at - Self::CLOCK_SLACK));
         }
@@ -199,6 +201,35 @@ impl Seen {
             changed |= self.weigh(target, role, path, None);
         }
         changed
+    }
+
+    /// One digest of every file's path and what it holds, the same for the same folder in a later
+    /// wheeld. A file whose bytes are not known is read now, one too large by its length and change
+    /// time, as is every file of a folder with more than are kept.
+    fn digest(&self) -> String {
+        use sha2::Digest;
+        use std::os::unix::fs::MetadataExt;
+        let mut all = sha2::Sha256::new();
+        if self.partial {
+            match &self.folder {
+                Some((target, role)) => stamp(target, *role, &target.path, &mut all),
+                // Never the same twice.
+                None => all.update(format!("{:?}", SystemTime::now())),
+            }
+            return hex(&all.finalize());
+        }
+        for (path, held) in &self.files {
+            all.update(path.as_os_str().as_encoded_bytes());
+            all.update([0]);
+            let held = held.or_else(|| match std::fs::metadata(path) {
+                Ok(m) if m.len() > Self::LARGEST => {
+                    Some(sha2::Sha256::digest(format!("{} {} {}", m.len(), m.ctime(), m.ctime_nsec())).into())
+                }
+                _ => digest(path),
+            });
+            all.update(held.unwrap_or_default());
+        }
+        hex(&all.finalize())
     }
 
     fn weigh(&mut self, target: &Target, role: WatchRole, path: &Path, since: Option<SystemTime>) -> bool {
@@ -226,6 +257,25 @@ impl Seen {
         }
         changed || !before.is_empty()
     }
+}
+
+/// Add the path, length and change time of each file at or under `path` to `all`.
+fn stamp(target: &Target, role: WatchRole, path: &Path, all: &mut sha2::Sha256) {
+    use sha2::Digest;
+    use std::os::unix::fs::MetadataExt;
+    let Ok(own) = std::fs::symlink_metadata(path) else { return };
+    if own.is_dir() {
+        let mut entries: Vec<PathBuf> = std::fs::read_dir(path).into_iter().flatten().flatten().map(|e| e.path()).collect();
+        entries.sort_unstable();
+        for entry in entries.iter().filter(|p| target.shows(role, p)) {
+            stamp(target, role, entry, all);
+        }
+        return;
+    }
+    // What a link to a file names; the link itself when it names a folder or nothing.
+    let m = std::fs::metadata(path).ok().filter(|m| m.is_file()).unwrap_or(own);
+    all.update(path.as_os_str().as_encoded_bytes());
+    all.update(format!("\0{} {} {}\0", m.len(), m.ctime(), m.ctime_nsec()));
 }
 
 /// Add each file at or under `path` to `found` with its digest, None where the bytes are not known.
@@ -284,6 +334,29 @@ async fn baseline(target: Option<Target>, role: WatchRole, shown: Option<SystemT
     tokio::task::spawn_blocking(move || Seen::of(&target, role, shown))
         .await
         .unwrap_or_else(|_| Seen { partial: true, ..Seen::default() })
+}
+
+/// What `page_reloads.rs` calls the folder a web pane watches as `role`.
+fn part(role: WatchRole) -> &'static str {
+    match role {
+        WatchRole::Artifact => "artifact",
+        WatchRole::Data => "data",
+    }
+}
+
+/// `seen` and a digest of all of it.
+async fn weighed(seen: Seen) -> (Seen, String) {
+    let weighed = tokio::task::spawn_blocking(move || {
+        let digest = seen.digest();
+        (seen, digest)
+    });
+    // Counts as changed when compared with anything.
+    weighed.await.unwrap_or_else(|_| (Seen { partial: true, ..Seen::default() }, "unknown".into()))
+}
+
+/// `bytes` in hexadecimal.
+pub(crate) fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// The SHA-256 of the file at `path`, read in pieces.
@@ -616,7 +689,7 @@ impl AppState {
                 .ok()
         });
         let at = Arc::new(Mutex::new(first));
-        let global = self.global.clone();
+        let state = self.me.clone();
         let shown = Arc::new(Mutex::new(dir.to_string()));
         let (id, mut folder, now, shown_dir) =
             (pane.to_string(), dir.to_string(), at.clone(), shown.clone());
@@ -624,7 +697,13 @@ impl AppState {
             // The entry is read once to start with, then whenever its file changes.
             let mut check = follow.is_some();
             let first = now.lock().unwrap().clone();
-            let mut seen = baseline(first, role, Some(asked)).await;
+            let armed = first.is_some();
+            let (mut seen, held) = weighed(baseline(first, role, Some(asked)).await).await;
+            // One not armed yet reloads once it is.
+            if armed {
+                let Some(state) = state.upgrade() else { return };
+                state.page_shows(&id, part(role), held);
+            }
             loop {
                 // The entry was repointed: leave the old folder, watch the new one, and reload,
                 // since the page is a different one now.
@@ -649,10 +728,12 @@ impl AppState {
                         .inspect_err(|e| tracing::warn!(pane = %id, ?role, dir = %folder, error = %e, "could not watch the web pane's folder; retrying every second"))
                         .ok();
                     while rx.try_recv().is_ok() {}
-                    seen = baseline(armed.clone(), role, None).await;
+                    let (back, held) = weighed(baseline(armed.clone(), role, None).await).await;
+                    seen = back;
                     *now.lock().unwrap() = armed;
                     tracing::info!(pane = %id, ?role, path = %folder, changes = 0, appeared = false, "pane reload");
-                    let _ = global.send(ServerMsg::PaneReload { pane: id.clone() });
+                    let Some(state) = state.upgrade() else { return };
+                    state.page_changed(&id, part(role), held);
                     continue;
                 }
                 let Some(was) = now.lock().unwrap().clone() else {
@@ -661,11 +742,13 @@ impl AppState {
                         continue;
                     };
                     while rx.try_recv().is_ok() {}
-                    seen = baseline(Some(next.clone()), role, None).await;
+                    let (back, held) = weighed(baseline(Some(next.clone()), role, None).await).await;
+                    seen = back;
                     // Whatever changed while nothing watched is unknown, so the page reloads.
                     if !next.waiting {
                         tracing::info!(pane = %id, ?role, path = %folder, changes = 0, appeared = true, "pane reload");
-                        let _ = global.send(ServerMsg::PaneReload { pane: id.clone() });
+                        let Some(state) = state.upgrade() else { return };
+                        state.page_changed(&id, part(role), held);
                     }
                     *now.lock().unwrap() = Some(next);
                     continue;
@@ -753,7 +836,10 @@ impl AppState {
                 }
                 let path = shown.unwrap_or_else(|| PathBuf::from(&folder));
                 tracing::info!(pane = %id, ?role, path = %path.display(), changes = events.len(), appeared, "pane reload");
-                let _ = global.send(ServerMsg::PaneReload { pane: id.clone() });
+                let (back, held) = weighed(seen).await;
+                seen = back;
+                let Some(state) = state.upgrade() else { return };
+                state.page_changed(&id, part(role), held);
             }
         });
         Watch {
@@ -1966,6 +2052,7 @@ mod tests {
 #[cfg(test)]
 mod retry_tests {
     use super::*;
+    use wheel_proto::ServerMsg;
     use std::sync::atomic::{AtomicBool, Ordering};
 
     /// A watcher that refuses `watch` while `refuse` is set and otherwise is the platform's own.
@@ -2052,7 +2139,7 @@ mod retry_tests {
             .recv()
             .await
             .expect("a retry reloads once the watch is set");
-        assert!(matches!(msg, ServerMsg::PaneReload { pane } if pane == "p1"));
+        assert!(matches!(msg, ServerMsg::PaneReload { pane, .. } if pane == "p1"));
         let row = state.watches().remove(0);
         assert_eq!(row.watching, Some(folder.display().to_string()));
 
@@ -2062,7 +2149,7 @@ mod retry_tests {
             .recv()
             .await
             .expect("a write reloads");
-        assert!(matches!(msg, ServerMsg::PaneReload { pane } if pane == "p1"));
+        assert!(matches!(msg, ServerMsg::PaneReload { pane, .. } if pane == "p1"));
 
         state.watchers.lock().unwrap().clear();
     }
@@ -2071,6 +2158,7 @@ mod retry_tests {
 #[cfg(test)]
 mod reload_tests {
     use super::*;
+    use wheel_proto::ServerMsg;
 
     /// A watch the system never reports to: each test sends the events itself.
     struct Silent;
@@ -2095,6 +2183,8 @@ mod reload_tests {
         tx: mpsc::UnboundedSender<notify::Event>,
         messages: tokio::sync::broadcast::Receiver<ServerMsg>,
         _watch: Watch,
+        /// The watch reloads through it.
+        _state: Arc<AppState>,
         _tmp: crate::test_support::Scratch,
     }
 
@@ -2117,7 +2207,7 @@ mod reload_tests {
             let artifact = ArtifactRef::new(wheel_proto::ArtifactScope::Project, "site").unwrap();
             let dir = folder.display().to_string();
             let _watch = state.run_watch(Silent, rx, "p1", &artifact, role, Folder { dir, follow: None });
-            Watching { folder, tx, messages, _watch, _tmp: tmp }
+            Watching { folder, tx, messages, _watch, _state: state, _tmp: tmp }
         }
 
         /// Send one batch of events on `names` ("" is the folder) and say whether it reloaded.
@@ -2145,6 +2235,21 @@ mod reload_tests {
         fn write(&self, name: &str, body: &str) {
             std::fs::write(self.folder.join(name), body).unwrap();
         }
+    }
+
+    /// A folder with more files than are kept has one digest until a file changes, the last included.
+    #[test]
+    fn a_folder_past_the_most_files_kept_has_a_digest_that_holds() {
+        let dir = tempfile::tempdir().unwrap();
+        for i in 0..Seen::MOST + 10 {
+            std::fs::write(dir.path().join(format!("{i:05}")), "one").unwrap();
+        }
+        let target = Target::of(dir.path()).unwrap();
+        let read = || Seen::of(&target, WatchRole::Artifact, None).digest();
+        let first = read();
+        assert_eq!(read(), first);
+        std::fs::write(dir.path().join(format!("{:05}", Seen::MOST + 9)), "three").unwrap();
+        assert_ne!(read(), first);
     }
 
     #[tokio::test(start_paused = true)]
@@ -2195,6 +2300,7 @@ mod reload_tests {
 #[cfg(test)]
 mod follow_tests {
     use super::*;
+    use wheel_proto::ServerMsg;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     #[tokio::test]
@@ -2262,7 +2368,7 @@ mod follow_tests {
             .recv()
             .await
             .expect("a repoint reloads the pane");
-        assert!(matches!(msg, ServerMsg::PaneReload { pane } if pane == "p1"));
+        assert!(matches!(msg, ServerMsg::PaneReload { pane, .. } if pane == "p1"));
         assert_eq!(reads.load(Ordering::SeqCst), 2);
         assert_eq!(state.watches()[0].watching, Some(new.display().to_string()));
 

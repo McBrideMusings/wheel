@@ -959,7 +959,9 @@ impl AppState {
                         self.pane_set_kind(pane, NewPaneKind::Web, Some(artifact.name().to_string()), Some(artifact.scope()), None, None).await?;
                     }
                     PaneKind::Browser { .. } | PaneKind::Plugin { .. } => {
-                        let _ = self.global.send(ServerMsg::PaneReload { pane: pane.into() });
+                        self.reload_page(pane);
+                        // The plugin of the new folder may be another copy.
+                        self.plugin_page_told(pane);
                     }
                     _ => {}
                 }
@@ -3460,6 +3462,7 @@ impl AppState {
             .flat_map(|space| space_panes(space).into_iter().map(|(p, _)| p.to_string()))
             .collect();
         self.sweep_uploads(&named_all.iter().map(String::as_str).collect());
+        self.page_reloads.keep(&named_all.iter().map(String::as_str).collect());
         // Held until the restore returns, so a start of kept agents meanwhile (the login shell's
         // PATH arriving late) never takes the agents kept here before their panes are in a space.
         let held = self.starting_kept_agents.lock().await;

@@ -5009,7 +5009,7 @@ async fn wait_reload(conn: &mut Conn, pane: String, timeout: f64) -> Result<(), 
                     "no change in {pane}'s folder within {timeout}s"
                 )))
             }
-            Some(ServerMsg::PaneReload { pane: changed }) if changed == pane => {
+            Some(ServerMsg::PaneReload { pane: changed, .. }) if changed == pane => {
                 let at = std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
                     .map_err(other)?

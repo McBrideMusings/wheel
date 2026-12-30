@@ -48,6 +48,7 @@ mod page;
 mod page_agent;
 mod page_files;
 mod page_open;
+mod page_reloads;
 mod page_run;
 mod pane_data;
 mod pane_info;

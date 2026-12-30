@@ -928,6 +928,8 @@ impl Walk<'_> {
 /// One plugin pane of the layout: where it is and what it shows.
 struct PluginPane {
     pane: String,
+    /// It draws another pane, which its page reloads with.
+    mirror: bool,
     cwd: String,
     plugin: String,
     plugin_pane: String,
@@ -950,12 +952,13 @@ fn plugin_panes_of(spaces: &Spaces) -> Vec<PluginPane> {
         .spaces
         .iter()
         .flat_map(|space| {
-            space_panes(space).into_iter().filter_map(|(pane, _)| {
+            space_panes(space).into_iter().filter_map(|(pane, own)| {
                 // A mirror of a plugin pane is watched under its own id, in its source's space.
                 let (_, kind, dir) = crate::spaces::shown_in(spaces, pane)?;
                 let (plugin, plugin_pane) = shown_plugin(kind)?;
                 Some(PluginPane {
                     pane: pane.to_string(),
+                    mirror: matches!(own, PaneKind::Mirror { .. }),
                     cwd: dir,
                     plugin,
                     plugin_pane,
@@ -1308,8 +1311,45 @@ impl AppState {
         let entry = find_pane(package, &p.plugin_pane)?;
         match &entry.page {
             None => read_script(package, entry).map(|(script, unsettled)| (Shown::Script(script), unsettled)),
-            Some(page) => Ok((Shown::Page { title: entry.title.clone(), page: page.clone(), files: page_files(package, entry) }, false)),
+            Some(page) => Ok((Shown::Page { title: entry.title.clone(), page: page.clone(), files: page_files(package, entry), backend: backend_files(package) }, false)),
         }
+    }
+
+    /// Plugin pane `pane`'s page was told to reload for a cause of its own (its backend runs anew, its
+    /// folder moved): keep what it is made of now, so a later wheeld does not take that for a change
+    /// that was missed.
+    pub(crate) fn plugin_page_told(&self, pane: &str) {
+        let Some(state) = self.me.upgrade() else { return };
+        let pane = pane.to_string();
+        tokio::task::spawn_blocking(move || {
+            let found = plugin_panes_of(&state.spaces.lock().unwrap()).into_iter().find(|p| p.pane == pane);
+            if let Some(digest) = found.and_then(|p| state.plugin_shown(&p).ok()).and_then(|(shown, _)| shown.digest()) {
+                state.page_told(&pane, PLUGIN_PART, digest);
+            }
+        });
+    }
+
+    /// The backend of package `key` is up: reload each of its pages that no instance of this wheeld
+    /// answered and that is not made of what it showed. Blocking.
+    pub(crate) fn unanswered_plugin_pages(&self, key: &str) {
+        let panes = plugin_panes_of(&self.spaces.lock().unwrap());
+        for p in panes.iter().filter(|p| !p.mirror) {
+            if self.page_backends.lock().unwrap().contains_key(&p.pane) || self.package_key(p).as_deref() != Some(key) {
+                continue;
+            }
+            if let Some(digest) = self.plugin_shown(p).ok().and_then(|(shown, _)| shown.digest()) {
+                self.page_shows(&p.pane, PLUGIN_PART, digest);
+            }
+        }
+    }
+
+    fn package_key(&self, p: &PluginPane) -> Option<String> {
+        resolve(&discover(Some(&p.cwd), &self.machine_plugins()), &p.plugin).ok().map(|package| package.key())
+    }
+
+    /// Whether this wheeld ever started the backend of `p`'s package, which then watches its files.
+    fn backend_ran(&self, p: &PluginPane) -> bool {
+        self.package_key(p).is_some_and(|key| self.backends.live_info(&key).is_some())
     }
 
     /// Put on plugin pane `p` the page its manifest names, if any, and its title.
@@ -1367,6 +1407,9 @@ impl AppState {
             if !known {
                 if let Ok((shown, _)) = self.plugin_shown(p) {
                     self.mark_shown(p, &shown);
+                    if let Some(digest) = shown.digest().filter(|_| !p.mirror) {
+                        self.page_shows(&p.pane, PLUGIN_PART, digest);
+                    }
                     self.plugin_seen
                         .lock()
                         .unwrap()
@@ -1515,19 +1558,24 @@ impl AppState {
                     continue;
                 }
             };
-            {
+            let had = {
                 let mut seen = self.plugin_seen.lock().unwrap();
                 if seen.get(&p.pane).is_some_and(|(shows, had)| *shows == p.shows() && *had == shown) {
                     continue;
                 }
-                seen.insert(p.pane.clone(), (p.shows(), shown.clone()));
-            }
+                seen.insert(p.pane.clone(), (p.shows(), shown.clone()))
+            };
             self.mark_shown(&p, &shown);
+            let digest = shown.digest();
+            let backend_only = had.is_some_and(|(_, had)| had.same_page(&shown));
             let script = match shown {
                 Shown::Script(script) => script,
+                Shown::Page { .. } if p.mirror => continue,
+                // A backend that ran restarts for its own files, and its pages reload once it is up.
+                Shown::Page { .. } if backend_only && self.backend_ran(&p) => continue,
                 Shown::Page { page, .. } => {
                     tracing::info!(pane = %p.pane, plugin = %p.plugin, %page, "plugin page files changed; pages reloaded");
-                    let _ = self.global.send(ServerMsg::PaneReload { pane: p.pane });
+                    self.page_changed(&p.pane, PLUGIN_PART, digest.unwrap_or_default());
                     continue;
                 }
             };
@@ -1587,15 +1635,40 @@ fn watch_targets_start(
     Ok((watchers, tx, rx))
 }
 
+/// What `page_reloads.rs` calls the files of a plugin's page.
+const PLUGIN_PART: &str = "plugin";
+
 /// What a plugin pane shows, as clients last had it.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Shown {
     Script(Script),
     /// A page: the manifest's title and page, and the files whose change reloads it.
-    Page { title: String, page: String, files: Vec<Stamp> },
+    /// Also those its backend restarts for.
+    Page { title: String, page: String, files: Vec<Stamp>, backend: Vec<Stamp> },
 }
 
 impl Shown {
+    /// A digest of what a page is made of. None for a script, which every client asks for again
+    /// when it connects.
+    fn digest(&self) -> Option<String> {
+        use sha2::Digest;
+        let Shown::Page { title, page, files, backend } = self else { return None };
+        let at = |(path, len, changed, inode): &Stamp| {
+            let changed = changed.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos());
+            (path.clone(), *len, changed, *inode)
+        };
+        let (files, backend): (Vec<_>, Vec<_>) = (files.iter().map(at).collect(), backend.iter().map(at).collect());
+        Some(crate::web::hex(&sha2::Sha256::digest(format!("{title:?} {page:?} {files:?} {backend:?}"))))
+    }
+
+    /// Whether `other` is the same page but for its backend's files.
+    fn same_page(&self, other: &Shown) -> bool {
+        match (self, other) {
+            (Shown::Page { title, page, files, .. }, Shown::Page { title: t, page: p, files: f, .. }) => title == t && page == p && files == f,
+            _ => false,
+        }
+    }
+
     fn title(&self) -> &str {
         match self {
             Shown::Script(script) => &script.title,
@@ -1650,6 +1723,17 @@ fn page_files(package: &Package, pane: &PluginPaneInfo) -> Vec<Stamp> {
     }
     if left == 0 {
         tracing::warn!(package = %dir.display(), "a page watch covers more than {MODULE_ENTRIES} entries; a change to a file past them reloads nothing");
+    }
+    found.into_iter().collect()
+}
+
+/// The files `package`'s backend restarts for.
+fn backend_files(package: &Package) -> Vec<Stamp> {
+    let (Some(dir), Some(backend)) = (package.dir(), &package.info.backend) else { return Vec::new() };
+    let mut found = BTreeSet::new();
+    let mut left = MODULE_ENTRIES;
+    for pattern in &backend.watch {
+        stamp_folder(dir, pattern_start(pattern), pattern, 0, &mut left, &mut found);
     }
     found.into_iter().collect()
 }

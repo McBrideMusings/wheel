@@ -941,7 +941,7 @@ impl Client {
                         }
                         // `pane_reload`: a web pane's page opens again, a browser reloads its page, a plugin pane runs its script from the top.
                         ServerMsg::PaneReload { .. } if self.parked => return Took::Other,
-                        ServerMsg::PaneReload { pane } => {
+                        ServerMsg::PaneReload { pane, .. } => {
                             self.reload_shown(pane);
                             return Took::Other;
                         }

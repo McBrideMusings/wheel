@@ -10,6 +10,7 @@ mod logship;
 mod mac_windows;
 mod notify;
 mod pane_feed;
+mod page_reloads;
 mod pane_shot;
 mod reattach;
 mod refresh_warden;

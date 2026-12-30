@@ -1555,7 +1555,7 @@ async fn a_web_pane_serves_its_artifact_and_reloads_on_change() {
     let mut watcher = connect(&url).await;
     std::fs::write(data.join("rows.json"), "{\"n\":1}").unwrap();
     loop {
-        if let ServerMsg::PaneReload { pane: changed } = recv(&mut watcher).await {
+        if let ServerMsg::PaneReload { pane: changed, .. } = recv(&mut watcher).await {
             assert_eq!(changed, pane);
             break;
         }
@@ -1600,7 +1600,7 @@ async fn a_web_pane_serves_its_artifact_and_reloads_on_change() {
     while let Ok(Some(_)) = tokio::time::timeout(Duration::from_millis(50), watcher.next()).await {}
     std::fs::write(site.join("index.html"), "<p>two</p>").unwrap();
     loop {
-        if let ServerMsg::PaneReload { pane: changed } = recv(&mut watcher).await {
+        if let ServerMsg::PaneReload { pane: changed, .. } = recv(&mut watcher).await {
             assert_eq!(changed, pane);
             break;
         }
@@ -1610,7 +1610,7 @@ async fn a_web_pane_serves_its_artifact_and_reloads_on_change() {
     while let Ok(Some(_)) = tokio::time::timeout(Duration::from_millis(50), watcher.next()).await {}
     std::fs::write(data.join("rows.json"), "{\"n\":2}").unwrap();
     loop {
-        if let ServerMsg::PaneReload { pane: changed } = recv(&mut watcher).await {
+        if let ServerMsg::PaneReload { pane: changed, .. } = recv(&mut watcher).await {
             assert_eq!(changed, pane);
             break;
         }
@@ -1625,7 +1625,7 @@ async fn a_web_pane_serves_its_artifact_and_reloads_on_change() {
     while let Ok(Some(_)) = tokio::time::timeout(Duration::from_millis(50), watcher.next()).await {}
     through_tmp("{\"n\":3}");
     loop {
-        if let ServerMsg::PaneReload { pane: changed } = recv(&mut watcher).await {
+        if let ServerMsg::PaneReload { pane: changed, .. } = recv(&mut watcher).await {
             assert_eq!(changed, pane);
             break;
         }
@@ -1637,7 +1637,7 @@ async fn a_web_pane_serves_its_artifact_and_reloads_on_change() {
     std::fs::write(site.join("index.html"), "<p>two</p>").unwrap();
     let quiet = tokio::time::timeout(Duration::from_secs(2), async {
         loop {
-            if let ServerMsg::PaneReload { pane: changed } = recv(&mut watcher).await {
+            if let ServerMsg::PaneReload { pane: changed, .. } = recv(&mut watcher).await {
                 break changed;
             }
         }
@@ -1646,7 +1646,7 @@ async fn a_web_pane_serves_its_artifact_and_reloads_on_change() {
     assert!(quiet.is_err(), "the same bytes reloaded the page: {quiet:?}");
     std::fs::write(data.join("rows.json"), "{\"n\":4}").unwrap();
     loop {
-        if let ServerMsg::PaneReload { pane: changed } = recv(&mut watcher).await {
+        if let ServerMsg::PaneReload { pane: changed, .. } = recv(&mut watcher).await {
             assert_eq!(changed, pane);
             break;
         }
@@ -2567,7 +2567,7 @@ async fn watch_until(
 /// fails a reload that never comes, and any tighter bound measures how busy the machine is.
 async fn reloaded(ws: &mut Ws, pane: &str) {
     loop {
-        if let ServerMsg::PaneReload { pane: changed } = recv(ws).await {
+        if let ServerMsg::PaneReload { pane: changed, .. } = recv(ws).await {
             if changed == pane {
                 return;
             }
@@ -5428,7 +5428,7 @@ async fn an_edit_in_the_page_files_folder_reloads_only_the_pages_that_link_the_f
     let mut reloaded = Vec::new();
     // Every reload of the edit arrives together; a second of quiet ends the wait.
     while let Ok(msg) = tokio::time::timeout(if reloaded.is_empty() { common::HANG } else { Duration::from_secs(1) }, recv(&mut ws)).await {
-        if let ServerMsg::PaneReload { pane } = msg {
+        if let ServerMsg::PaneReload { pane, .. } = msg {
             reloaded.push(pane);
         }
     }
@@ -5492,7 +5492,7 @@ async fn an_edit_in_the_page_files_folder_reloads_only_the_pages_that_link_the_f
 async fn reloads(ws: &mut Ws) -> Vec<String> {
     let mut reloaded = Vec::new();
     while let Ok(msg) = tokio::time::timeout(if reloaded.is_empty() { common::HANG } else { Duration::from_secs(1) }, recv(ws)).await {
-        if let ServerMsg::PaneReload { pane } = msg {
+        if let ServerMsg::PaneReload { pane, .. } = msg {
             reloaded.push(pane);
         }
     }
@@ -9062,7 +9062,7 @@ fn page_plugin(name: &str, manifest: &str) -> (std::path::PathBuf, std::path::Pa
 async fn reloads_within(ws: &mut Ws, pane: &str, wait: Duration) -> bool {
     tokio::time::timeout(wait, async {
         loop {
-            if matches!(recv(ws).await, ServerMsg::PaneReload { pane: p } if p == pane) {
+            if matches!(recv(ws).await, ServerMsg::PaneReload { pane: p, .. } if p == pane) {
                 return;
             }
         }
@@ -9323,6 +9323,35 @@ async fn a_watched_file_reloads_a_plugin_page_and_restarts_nothing() {
     assert_eq!(body(http_get(&addr, &page, &bearer).await), first, "the backend restarted");
     std::fs::write(package.join("notes.txt"), "x").unwrap();
     assert!(!reloads_within(&mut ws, &pane, Duration::from_millis(1500)).await, "a file outside the watch reloaded the page");
+    common::remove(&dir);
+}
+
+/// A page is as old as its backend's files: a change to one reloads the page while the backend has
+/// yet to run, and once it runs again after a change, with a page it never answered among them.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_change_to_a_backends_files_reloads_its_pages_whether_or_not_it_runs() {
+    let (dir, package) = page_plugin("backend-files", &page_manifest("\n[backend]\ncommand = \"exec python3 backend.py\"\nwatch = [\"rows.txt\"]\n"));
+    std::fs::write(package.join("rows.txt"), "one").unwrap();
+    let (mut ws, _daemon, asked, addr) = plugin_space_at(&dir, ("demo", "main")).await;
+    let kept = split(&mut ws, &asked, Dir::Right).await;
+    ok(&mut ws, set_plugin(&kept, Some(("demo", "main")))).await;
+    // The files just written can reload a pane once: let that pass.
+    while tokio::time::timeout(Duration::from_secs(3), recv(&mut ws)).await.is_ok() {}
+
+    std::fs::write(package.join("rows.txt"), "two").unwrap();
+    assert_eq!(reloads(&mut ws).await.into_iter().collect::<std::collections::BTreeSet<_>>(), [asked.clone(), kept.clone()].into());
+
+    let bearer = format!("Authorization: Bearer {TOKEN}\r\n");
+    assert_eq!(http_get(&addr, &format!("/artifacts/{asked}/web/index.html"), &bearer).await.0, 200);
+    assert!(!reloads_within(&mut ws, &kept, Duration::from_millis(1500)).await, "a backend that came up over unchanged files reloaded a page");
+    std::fs::write(package.join("rows.txt"), "three").unwrap();
+    let mut stale = std::collections::BTreeSet::from([asked, kept]);
+    while !stale.is_empty() {
+        let message = tokio::time::timeout(common::HANG, recv(&mut ws)).await.unwrap_or_else(|_| panic!("never reloaded: {stale:?}"));
+        if let ServerMsg::PaneReload { pane, .. } = message {
+            stale.remove(&pane);
+        }
+    }
     common::remove(&dir);
 }
 
@@ -9600,7 +9629,7 @@ async fn a_plugin_pane_embeds_an_artifact_served_as_a_web_panes_page() {
     std::fs::write(site.join("index.html"), "<p>changed</p>").unwrap();
     let reloaded = tokio::time::timeout(common::HANG, async {
         loop {
-            if let ServerMsg::PaneReload { pane } = recv(&mut ws).await {
+            if let ServerMsg::PaneReload { pane, .. } = recv(&mut ws).await {
                 if pane == id {
                     break;
                 }

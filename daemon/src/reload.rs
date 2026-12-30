@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::spaces::space_leaf_mut;
-use wheel_proto::{Node, PaneKind, ServerMsg, TermAgent};
+use wheel_proto::{Node, PaneKind, TermAgent};
 
 use crate::agent::{Agent, Handoff, ReloadTurn};
 use crate::pty::Term;
@@ -185,7 +185,7 @@ impl AppState {
             PaneKind::Agent { .. } => self.reload_agent(pane, change).await,
             PaneKind::Terminal { .. } => self.reload_terminal(pane, &change).await.map(|()| Reloaded::Done),
             PaneKind::Web { .. } => {
-                let _ = self.global.send(ServerMsg::PaneReload { pane: pane.into() });
+                self.reload_page(pane);
                 // An artifact that declares no refresh command has nothing more to run. The run
                 // can wait on a person's answer, so the reload does not wait for it; its record
                 // is in `status`.
@@ -201,7 +201,7 @@ impl AppState {
                 Ok(Reloaded::Done)
             }
             PaneKind::Browser { .. } | PaneKind::Plugin { .. } | PaneKind::Files { .. } | PaneKind::Settings { .. } => {
-                let _ = self.global.send(ServerMsg::PaneReload { pane: pane.into() });
+                self.reload_page(pane);
                 tracing::info!(%pane, "pane reload sent to clients");
                 Ok(Reloaded::Done)
             }

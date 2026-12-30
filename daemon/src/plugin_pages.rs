@@ -5,7 +5,6 @@ use std::sync::Arc;
 
 use axum::http::{header, HeaderName, HeaderValue, Method, StatusCode};
 use axum::response::{IntoResponse, Response};
-use wheel_proto::ServerMsg;
 
 use crate::backends::Source;
 use crate::plugins::PluginPage;
@@ -51,15 +50,15 @@ impl AppState {
         }
         for source in stale {
             tracing::info!(pane = %source, %key, "plugin backend started again; its page reloaded");
-            // A mirror's requests arrive under its source's id, and its page is one of its own.
-            let shown: Vec<String> = {
-                let spaces = self.spaces.lock().unwrap();
-                let ids = spaces.spaces.iter().flat_map(crate::spaces::space_panes).map(|(id, _)| id);
-                ids.filter(|id| wheel_proto::shown_pane(&spaces.spaces, id).is_some_and(|(s, _)| s == source)).map(str::to_string).collect()
-            };
-            for pane in shown {
-                let _ = self.global.send(ServerMsg::PaneReload { pane });
-            }
+            // A mirror's requests arrive under its source's id.
+            self.reload_page(&source);
+            self.plugin_page_told(&source);
+        }
+        // A page no instance of this wheeld answered was kept by its client from before: it is old
+        // only when its files, the backend's among them, are not what it showed.
+        if let Some(state) = self.me.upgrade() {
+            let key = key.to_string();
+            tokio::task::spawn_blocking(move || state.unanswered_plugin_pages(&key));
         }
     }
 
