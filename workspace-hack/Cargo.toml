@@ -27,6 +27,7 @@ jiff = { version = "0.2", default-features = false, features = ["tz-system", "tz
 libc = { version = "0.2", features = ["extra_traits"] }
 log = { version = "0.4", default-features = false, features = ["std"] }
 memchr = { version = "2" }
+mio = { version = "1", features = ["net", "os-ext"] }
 once_cell = { version = "1" }
 percent-encoding = { version = "2" }
 regex-automata = { version = "0.4", default-features = false, features = ["dfa-build", "dfa-onepass", "hybrid", "meta", "nfa-backtrack", "perf-inline", "perf-literal", "std", "unicode"] }

@@ -6,6 +6,7 @@ mod retype;
 mod program;
 mod agent_feeds;
 mod agents;
+mod announce;
 mod closing;
 mod artifacts;
 mod authorship;

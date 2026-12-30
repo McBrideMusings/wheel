@@ -626,6 +626,7 @@ async fn start(
     // Saved first, so a slow client never delays it. `stopping` goes out before any stream or
     // backend ends, so a client takes what ends next as the restart and not as a failure.
     stopping.save_layout_now();
+    wheeld::remote::withdraw(&stopping);
     stopping.announce_stopping().await;
     stopping.stop_streams();
     stopping.stop_backends().await;

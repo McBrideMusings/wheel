@@ -557,7 +557,17 @@ pub async fn start(state: &Arc<AppState>, listen: &str, dir: &Path) -> anyhow::R
         move |addr| Peer { addr, id: next.fetch_add(1, std::sync::atomic::Ordering::Relaxed) },
         |peer: &Peer| crate::server::Listener::Remote(peer.id),
     ));
+    match crate::announce::start(bound, &state.server_name(), &state.server_id) {
+        Ok(announcement) => *state.announcement.lock().unwrap() = announcement,
+        Err(error) => tracing::warn!(%error, "cannot announce the remote listener with mdns"),
+    }
     Ok(bound)
+}
+
+/// Withdraw the listener's mdns announcement, before the process ends or re-execs.
+pub fn withdraw(state: &AppState) {
+    let announcement = state.announcement.lock().unwrap().take();
+    drop(announcement);
 }
 
 /// Record that `remote.listen` is `listen` and the listener did not start, so `remote_info` says
@@ -612,6 +622,38 @@ pub(crate) fn info(state: &AppState, req: u64) -> wheel_proto::ServerMsg {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Linux only: binding every interface from a test binary makes macOS ask about the firewall.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn a_listening_listener_is_found_by_a_browse_until_it_is_withdrawn() {
+        use mdns_sd::{ServiceDaemon, ServiceEvent};
+        let dir = tempfile::tempdir().unwrap();
+        let state = AppState::new("/dev/null".into(), "t".into(), dir.path().into(), "/bin/false".into());
+        let bound = start(&state, "0.0.0.0:0", dir.path()).await.unwrap();
+        let browser = ServiceDaemon::new().unwrap();
+        let events = browser.browse(crate::announce::SERVICE_TYPE).unwrap();
+        let wait = Duration::from_secs(15);
+        let ours = |id: Option<&str>| id == Some(state.server_id());
+        let fullname = loop {
+            match events.recv_timeout(wait).expect("the listener was not announced") {
+                ServiceEvent::ServiceResolved(found) if ours(found.get_property_val_str("id")) => {
+                    assert_eq!(found.get_port(), bound.port());
+                    assert!(!found.get_addresses().is_empty());
+                    break found.get_fullname().to_string();
+                }
+                _ => {}
+            }
+        };
+        withdraw(&state);
+        loop {
+            match events.recv_timeout(wait).expect("no goodbye") {
+                ServiceEvent::ServiceRemoved(_, gone) if gone == fullname => break,
+                _ => {}
+            }
+        }
+        let _ = browser.shutdown();
+    }
 
     #[tokio::test]
     async fn a_remote_connection_asks_after_a_silent_peer() {

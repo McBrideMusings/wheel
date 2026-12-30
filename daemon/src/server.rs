@@ -225,6 +225,8 @@ pub struct AppState {
     pub(crate) views: crate::clients::Views,
     /// The remote listener, once it is bound: set by [`crate::remote::start`].
     pub(crate) remote: Mutex<Option<crate::remote::Remote>>,
+    /// The remote listener's mdns announcement, while it has one.
+    pub(crate) announcement: Mutex<Option<crate::announce::Announcement>>,
     pub(crate) log_path: String,
     token: String,
     pub(crate) next_id: AtomicU64,
@@ -586,6 +588,7 @@ impl AppState {
             mac_apps: Default::default(),
             views: Default::default(),
             remote: Mutex::new(None),
+            announcement: Mutex::new(None),
             log_path,
             token,
             next_id: AtomicU64::new(1),

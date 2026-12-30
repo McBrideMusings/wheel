@@ -7,3 +7,5 @@ A client adds a remote wheeld by typing where it is. A saved host is a label (ty
 - **`https://` or `wss://` elsewhere** (every client). The remote listener with its per-device credential: the client asks once for the one-time code the server shows, then keeps the credential, and each device is revoked alone.
 
 The local wheeld needs no address. wheeld ships the Tailscale library inside its bundle (ADR-0013). This replaces the pasted pairing code as the way to add a host (ADR-0057's Add Server…); the one-time code of ADR-0015 is now only the plain-https route's credential.
+
+While the remote listener listens on anything but loopback, wheeld announces it with mDNS/DNS-SD so a client on the same network can find it: service `_wheel._tcp.local.`, instance name the server's name, the listener's port, a TXT record holding only `id=<server id>`, and the addresses the listener is reachable on (not loopback or IPv6 link-local). wheeld withdraws it with a goodbye when it stops or re-execs. An announcement is only a hint of where a server is: connecting still takes the certificate and a device credential.

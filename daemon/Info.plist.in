@@ -20,6 +20,8 @@
 	<string>1</string>
 	<key>LSUIElement</key>
 	<true/>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Wheel Server tells your other devices on this network that it is here, while remote access is on.</string>
 	<key>NSDesktopFolderUsageDescription</key>
 	<string>Wheel Server runs your terminals and agents in project folders on your Desktop.</string>
 	<key>NSDocumentsFolderUsageDescription</key>
