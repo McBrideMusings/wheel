@@ -80,6 +80,16 @@ pub fn window_shows(cx: &App, server: &str) -> bool {
     HANDLES.with(|h| h.borrow().values().any(|w| w.read(cx).is_ok_and(|c| c.server() == server)))
 }
 
+/// Redraw every window's sidebar and tiles after terminals' programs changed, leaving pane bodies.
+pub(crate) fn redraw_window_tiles(cx: &mut App) {
+    cx.defer(move |cx| {
+        let handles: Vec<view::ClientWindow> = HANDLES.with(|h| h.borrow().values().copied().collect());
+        for handle in handles {
+            let _ = handle.update(cx, |client, _, cx| client.redraw_tiles(cx));
+        }
+    });
+}
+
 /// Redraw every open window after the app's list of windows changed under them: a little window
 /// opened or closed, so its owner's tab, row and grid change.
 #[track_caller]

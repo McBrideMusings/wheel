@@ -852,10 +852,15 @@ impl Client {
     }
 
     /// Take one thing the connection reported. Returns true when it was a layout.
-    /// Draw what `on_event` changed. Terminals' programs alone redraw the window and the sidebar's
-    /// tiles, not the pane bodies a notify of the client would draw again.
+    /// Draw what `on_event` changed.
     pub fn redraw_after_event(&mut self, cx: &mut Context<Self>) {
-        match self.term_feed.clone().filter(|_| std::mem::take(&mut self.programs_only)) {
+        if std::mem::take(&mut self.programs_only) { self.redraw_tiles(cx) } else { cx.notify() }
+    }
+
+    /// Terminals' programs alone redraw the window and the sidebar's tiles, not the pane bodies a
+    /// notify of the client would draw again.
+    pub fn redraw_tiles(&mut self, cx: &mut Context<Self>) {
+        match self.term_feed.clone() {
             Some(feed) => {
                 feed.update(cx, |_, cx| cx.notify());
                 self.redraw_sidebar(cx);

@@ -407,6 +407,7 @@ fn on_event(cx: &mut App, key: &str, event: Event) {
     let mut failed: Option<(String, String)> = None;
     let shown = crate::window_shows(cx, key);
     let mut owed = None;
+    let mut programs_only = false;
     let changed = ENTRIES.with(|e| {
         let mut entries = e.borrow_mut();
         let Some(entry) = entries.iter_mut().find(|e| e.group.key == key) else { return false };
@@ -507,6 +508,7 @@ fn on_event(cx: &mut App, key: &str, event: Event) {
                     if matches!(message.as_ref(), ServerMsg::Spaces { .. }) {
                         layout.keep_statuses(&entry.spaces);
                     }
+                    programs_only = entry.layout_sessions == layout.sessions && layout::only_programs_differ(&entry.spaces, &layout.spaces);
                     entry.group.sessions = layout.sessions.iter().map(|s| (s.id.clone(), s.name.clone())).collect();
                     entry.layout_sessions = layout.sessions;
                     entry.spaces = layout.spaces;
@@ -552,6 +554,8 @@ fn on_event(cx: &mut App, key: &str, event: Event) {
             entry.group.tabs = tabs(&entry.layout_sessions, &entry.spaces);
         }
         forget_asker(&mut entry.group);
+        // The tabs carry terminals' tiles; anything else about the server redraws the windows whole.
+        programs_only = programs_only && Group { tabs: entry.group.tabs.clone(), ..before.clone() } == entry.group;
         before != entry.group
     });
     if let Some(owed) = owed {
@@ -570,7 +574,7 @@ fn on_event(cx: &mut App, key: &str, event: Event) {
         hand(cx, key, reader, what);
     }
     if changed {
-        crate::refresh_windows(cx);
+        if programs_only { crate::redraw_window_tiles(cx) } else { crate::refresh_windows(cx) }
         serve_servers(cx);
     }
 }
