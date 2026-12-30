@@ -228,8 +228,18 @@ const WEB_AT_ONCE: usize = 2;
 #[derive(Default)]
 struct Worker {
     jobs: Option<mpsc::Sender<Job>>,
+    thread: Option<Thread>,
     wedged: u32,
 }
+
+struct Thread {
+    handle: std::thread::JoinHandle<()>,
+    /// Closed once the thread has let go of the device.
+    ended: mpsc::Receiver<()>,
+}
+
+/// How long a stopping wheeld waits for its render thread. Only a render nobody waits for any more can outlast it.
+const STOP_WAIT: Duration = Duration::from_secs(5);
 
 impl Default for Headless {
     fn default() -> Self {
@@ -263,6 +273,7 @@ impl Headless {
             Err(_) => {
                 let mut worker = self.worker.lock().unwrap();
                 worker.jobs = None;
+                worker.thread = None;
                 worker.wedged += 1;
                 tracing::error!(wedged = worker.wedged, "a render did not finish in {}s; its thread is abandoned", RENDER_TIMEOUT.as_secs());
                 Err(format!("the render did not finish in {}s", RENDER_TIMEOUT.as_secs()))
@@ -284,14 +295,38 @@ impl Headless {
             None => job,
         };
         let (tx, rx) = mpsc::channel();
+        let (ending, ended) = mpsc::channel();
         let adapter = self.adapter;
-        std::thread::Builder::new()
+        let handle = std::thread::Builder::new()
             .name("wheeld-render".into())
-            .spawn(move || run(rx, adapter))
+            .spawn(move || {
+                let _ending: mpsc::Sender<()> = ending;
+                run(rx, adapter)
+            })
             .map_err(|e| format!("no renderer: cannot start its thread: {e}"))?;
         tx.send(job).map_err(|_| "no renderer: its thread ended at once".to_owned())?;
         worker.jobs = Some(tx);
+        worker.thread = Some(Thread { handle, ended });
         Ok(())
+    }
+
+    /// End the render thread and wait for it, so it never frees the device while the exiting process unloads the graphics
+    /// driver under it. Whether it ended.
+    fn stop(&self) -> bool {
+        let mut worker = self.worker.lock().unwrap_or_else(|e| e.into_inner());
+        worker.jobs = None;
+        let Some(thread) = worker.thread.take() else { return true };
+        if thread.ended.recv_timeout(STOP_WAIT) == Err(mpsc::RecvTimeoutError::Timeout) {
+            tracing::warn!("the render thread is still drawing after {}s; left behind", STOP_WAIT.as_secs());
+            return false;
+        }
+        thread.handle.join().is_ok()
+    }
+}
+
+impl Drop for Headless {
+    fn drop(&mut self) {
+        self.stop();
     }
 }
 
@@ -908,5 +943,6 @@ mod tests {
         let page = Page { source: "error('broken page')".into(), modules: Default::default(), chunk: "bad.luau".into(), context: Default::default(), feeds: Vec::new() };
         let e = headless.render(page, Spec::new(Profile::Desktop, None, None, Some(1.)).unwrap()).await.err().unwrap();
         assert!(e.contains("broken page") || e.starts_with("no renderer:"), "{e}");
+        assert!(headless.stop(), "the render thread outlived its renderer");
     }
 }
