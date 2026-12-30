@@ -241,6 +241,17 @@ start_daemon "${DARGS[@]}"
 check "the app is connected again" back_up
 check "the backend's page gets its live stream again" poll 20 ticking
 kept "$SERVED" "with no load of it"
+
+echo "--- 2: changed while wheeld was dead, killed before it could save"
+version v7
+check "the embedded page loads the new file, live" poll 15 is 'js "$EMBEDS#root" document.title' v7
+kill -9 "$DPID"; wait "$DPID" 2>/dev/null
+wait_st '.connection != "connected"' 20 || fail "the app sees wheeld die"
+version v8
+start_daemon "${DARGS[@]}"
+check "the app is connected again" back_up
+check "the web pane shows the new file" poll 15 is 'js "$WEB" document.title' v8
+check "the embedded page does" poll 15 is 'js "$EMBEDS#root" document.title' v8
 fi
 
 finish
