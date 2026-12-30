@@ -67,6 +67,7 @@ impl AppState {
                 // Watched and refreshed as a web pane's page is, so the card draws the page as it is now.
                 self.show_artifact(&id, &artifact, &cwd);
                 self.drop_card_pages(&found.agent.name, CARDS_KEPT);
+                self.save_page_id();
                 CardRef::Artifact { id, name, scope, space }
             }
             _ => return Err("a card names exactly one of a pane and an artifact".into()),
@@ -158,8 +159,15 @@ impl AppState {
             tracing::info!(%pane, page = %id, scope = artifact.scope().name(), name = artifact.name(), "embed page opened");
             self.show_artifact(&id, &artifact, &cwd);
             self.drop_embed_pages(pane, EMBEDS_KEPT);
+            self.save_page_id();
         }
         Ok((artifact, id))
+    }
+
+    /// Save the id counter before a client hears of a new page. A client keeps a page while its id is
+    /// the same, so a wheeld that starts after a crash must not give that id to another page.
+    fn save_page_id(&self) {
+        self.save_state(&self.spaces.lock().unwrap());
     }
 
     /// End the pages plugin pane `pane` embeds past the `keep` it used last, as a closed web

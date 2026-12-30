@@ -215,3 +215,28 @@ async fn a_plugin_page_changed_while_wheeld_was_down_is_marked() {
 async fn a_page_file_changed_while_wheeld_was_down_marks_the_pages_that_link_it() {
     changed_while_down("page-file", Some("page-files/wheel.css"), &["p4"]).await;
 }
+
+/// The page of `artifact` that plugin pane `p3` embeds.
+async fn embed(ws: &mut Ws, artifact: &str) -> String {
+    let ask = ClientMsg::PluginEmbed { req: Some(3), pane: "p3".into(), artifact: artifact.into() };
+    ws.send(Message::Text(serde_json::to_string(&ask).unwrap().into())).await.unwrap();
+    loop {
+        match next(ws).await {
+            ServerMsg::PluginEmbed { id, .. } => return id,
+            ServerMsg::Error { message, .. } => panic!("{message}"),
+            _ => {}
+        }
+    }
+}
+
+/// A client keeps an embedded page while its id is the same, so a wheeld that was killed gives none twice.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_embedded_page_never_gets_the_id_of_one_before_wheeld_was_killed() {
+    let dir = project("embed-id");
+    let (daemon, _, mut ws) = run(&dir).await;
+    let before = embed(&mut ws, "site").await;
+    daemon.kill_alone();
+    let (_daemon, _, mut ws) = run(&dir).await;
+    assert_ne!(embed(&mut ws, "other").await, before);
+    common::remove(&dir);
+}
