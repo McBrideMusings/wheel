@@ -2459,7 +2459,7 @@ async fn footer(run: Run, agent_pane: String, agent_name: String, cli_path: Stri
     ensure!(menu == Some((agent_name.clone(), "model".into())), "after a click on the model control the open menu is {menu:?} (model at {model:?}, meter at {meter:?}, viewport {:?}, presses {:?})", window.update(cx, |_, w, _| w.viewport_size())?, window.update(cx, |c, _, _| c.presses.clone())?);
     draw(window, Some(output.join("client-config-menu.png")), cx)?;
     // Its bottom row sits on the chip: the menu opens from the chip, never ~40 pt above it.
-    let rows: Vec<(String, (f32, f32, f32, f32))> = window.update(cx, |c, _, _| c.controls_drawn(&agent_name))?.into_iter().filter(|(id, _)| id.starts_with("model:")).collect();
+    let rows: Vec<(String, (f32, f32, f32, f32))> = window.update(cx, |c, _, _| c.controls_drawn(&agent_name))?.into_iter().filter(|(id, _)| id.starts_with("model:") || id.starts_with("account:")).collect();
     ensure!(rows.last().is_some_and(|(_, b)| b.1 + b.3 <= model.1 + 0.5 && model.1 - (b.1 + b.3) < 12. && (b.0 - model.0).abs() < 12.), "the model menu's last row {:?} is not just above the model chip {model:?}", rows.last());
     let before_set = controls.iter().find(|(id, _)| id == "model").map(|(_, t)| t.clone()).unwrap_or_default();
     let haiku = window.update(cx, |c, _, _| c.control_bounds(&agent_name, "model:haiku"))?.ok_or_else(|| anyhow::anyhow!("the menu drew no haiku item"))?;
@@ -7434,6 +7434,11 @@ async fn embeds_in_gpui(connection: &mut Connection, layouts: &mut usize, window
         press(window, &keys, cx)?;
         let typed_in = until!("`echo embed-ok` typed through GPUI should reach the term", |e: &Value| embed(e, "Terminal")["viewport"].as_str().is_some_and(|v| v.matches("embed-ok").count() >= 2));
         let t = embed(&typed_in, "Terminal");
+        // Output nothing in the window asked for: only its arrival can redraw the page holding the embed.
+        let term = t["term"].as_str().unwrap_or_default();
+        let (ok, _, err) = run_pumped(&["term", "send", term, "clear;echo embed-outside", "--enter"], connection, layouts, window, cx).await?;
+        ensure!(ok, "wheel term send {term} failed: {err}");
+        until!("output nothing in the window asked for should redraw the embed", |e: &Value| embed(e, "Terminal")["viewport"].as_str().is_some_and(|v| v.lines().any(|l| l == "embed-outside")));
         // The grid sent is the one the embed's size gives once it holds the keyboard.
         let sent = until!("the grid sent should be the embed's grid", |e: &Value| { let t = embed(e, "Terminal"); !t["sent"].is_null() && t["sent"] == t["grid"] });
         let grid = embed(&sent, "Terminal")["grid"].clone();
@@ -8959,9 +8964,10 @@ async fn settings_window(run: Run, cli_path: String, cx: &mut AsyncApp) -> Resul
     };
     press_handle(settings, &[chord("cmd-f")], cx)?;
     type_text("restore windows", cx)?;
-    ensure!(window.update(cx, |c, _, _| c.fields_json())?.as_array().is_some_and(|fields| {
+    let fields = window.update(cx, |c, _, _| c.fields_json())?;
+    ensure!(fields.as_array().is_some_and(|fields| {
         fields.iter().any(|f| f["field"] == "SettingsFilter" && f["text"] == "restore windows")
-    }), "Settings search did not take keyboard input");
+    }), "Settings search did not take keyboard input: {fields}");
     draw_handle(settings, Some(output.join("client-settings-search.png")), cx)?;
     press_handle(settings, &[chord("escape")], cx)?;
     let (tab_at_open, global_file, project_at_open, rows_per_topic) = window.update(cx, |c, _, _| {
@@ -9012,7 +9018,7 @@ async fn settings_window(run: Run, cli_path: String, cx: &mut AsyncApp) -> Resul
     }
     ensure!(seen_other.as_deref() == Some("https://other.test"), "the CLI's write never reached the window: {seen_other:?}");
     // A refused value shows under the field and stays in it.
-    let int_field = window.update(cx, |c, _, _| c.settings.settings.iter().find(|s| matches!(s.kind, wheel_proto::SettingKind::Int | wheel_proto::SettingKind::Float)).map(|s| c.settings.field(Layer::Global, &s.key)))?
+    let int_field = window.update(cx, |c, _, _| c.settings.settings.iter().find(|s| s.step.is_none() && matches!(s.kind, wheel_proto::SettingKind::Int | wheel_proto::SettingKind::Float)).map(|s| c.settings.field(Layer::Global, &s.key)))?
         .ok_or_else(|| anyhow::anyhow!("the daemon lists no number key to refuse a word for"))?;
     window.update(cx, |c, _, _| {
         let tab = Tab::ALL.into_iter().find(|tab| tab.topic() == Some(Topic::of(&int_field.key))).unwrap();
@@ -10601,7 +10607,7 @@ async fn older_server(run: Run, native_panes: Vec<(String, String)>, cx: &mut As
     ensure!(stop_file.exists() && start_file.exists(), "Restart Server did not run both commands: stop {} start {}", stop_file.exists(), start_file.exists());
     older_window.update(cx, |c, _, _| c.dismiss_toast(&server_toast))?;
     let (after_dismiss, older_log): (Vec<String>, Vec<String>) = older_window.update(cx, |c, _, _| (c.toasts().iter().map(|t| t.id.clone()).collect(), c.toast_log.iter().chain(wheel_gpui::view::server::with(|s| s.log.clone()).unwrap_or_default().iter()).filter(|l| l.starts_with("server")).cloned().collect()))?;
-    ensure!(after_dismiss.is_empty(), "the server notice stayed after its close: {after_dismiss:?}");
+    ensure!(!after_dismiss.iter().any(|id| id == "server-update"), "the server notice stayed after its close: {after_dismiss:?}");
     older_window.update(cx, |_, w, _| w.remove_window())?;
     drop(older_connection);
     let proxy_port = proxy.port;
@@ -10638,6 +10644,14 @@ async fn server_lifecycle_and_restart(run: Run, native_panes: Vec<(String, Strin
     };
     let restart_expected = || wheel_gpui::view::server::with(|s| s.watch.restart_expected).unwrap_or(false);
     let control_kind = wheel_gpui::view::server::with(|s| s.control.kind().to_owned()).unwrap_or_default();
+    // The older window's Restart Server stopped nothing, so this Mac's wheeld reads Restarting…
+    // until the restart's deadline clears it.
+    for _ in 0..600 {
+        if window.update(cx, |c, _, _| c.server_status_word().word == "Running")? {
+            break;
+        }
+        pump(&mut connection, 100, &mut layouts, window, cx).await?;
+    }
     let (word_before, control_log): (String, Vec<String>) = window.update(cx, |c, _, _| (c.server_status_word().word, log_lines(c, "daemon ")))?;
     ensure!(control_kind == "commands" && word_before == "Running", "over the fixture wheeld the control is {control_kind} and the word {word_before}");
     ensure!(control_log.is_empty(), "a bundled-server line over the fixture wheeld: {control_log:?}");

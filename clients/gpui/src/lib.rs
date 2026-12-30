@@ -80,6 +80,16 @@ pub fn window_shows(cx: &App, server: &str) -> bool {
     HANDLES.with(|h| h.borrow().values().any(|w| w.read(cx).is_ok_and(|c| c.server() == server)))
 }
 
+/// Redraw every window's sidebar and tiles after terminals' programs changed, leaving pane bodies.
+pub(crate) fn redraw_window_tiles(cx: &mut App) {
+    cx.defer(move |cx| {
+        let handles: Vec<view::ClientWindow> = HANDLES.with(|h| h.borrow().values().copied().collect());
+        for handle in handles {
+            let _ = handle.update(cx, |client, _, cx| client.redraw_tiles(cx));
+        }
+    });
+}
+
 /// Redraw every open window after the app's list of windows changed under them: a little window
 /// opened or closed, so its owner's tab, row and grid change.
 #[track_caller]
@@ -866,9 +876,11 @@ pub fn switch_server(cx: &mut App, window: view::ClientWindow, endpoint: daemon:
 /// Hand `client` what its terms' streams reported; the window redraws once for the batch.
 fn term_events(cx: &mut App, client: &gpui::Entity<view::Client>, batch: Vec<(String, u64, wheel_gpui_core::term_stream::StreamEvent)>) {
     client.update(cx, |client, cx| {
+        let terms: std::collections::HashSet<String> = batch.iter().map(|(term, ..)| term.clone()).collect();
         for (term, stream, event) in batch {
             client.term_event(&term, stream, event);
         }
+        client.redraw_term_embeds(&terms);
         if let Some(text) = client.terms.clipboard.take() {
             cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
         }

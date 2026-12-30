@@ -98,6 +98,10 @@ impl Bodies {
         style.size.height = Some(px(inner.1).into());
         (entity.clone(), style, !same_kind)
     }
+    /// Page `pane` draws again on the next frame: something drawn inside it changed.
+    pub fn redraw_page(&mut self, pane: &str) {
+        self.stale.insert(pane.to_owned());
+    }
     /// Each chat `chat` picks draws again on the next frame, and each page `page` names, with the
     /// chat that holds it.
     pub fn mark(&mut self, chat: impl Fn(&Placed) -> bool, page: impl Fn(&str) -> bool, cx: &mut gpui::App) {

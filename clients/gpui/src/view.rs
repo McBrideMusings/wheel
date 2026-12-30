@@ -799,6 +799,8 @@ pub use wheel_views::chat::{Drawn, Highlights, Pos, Selection};
 pub enum Took {
     /// The spaces and their panes.
     Layout,
+    /// The programs in front of terminals, which no pane body draws.
+    Programs,
     /// This agent's conversation, and nothing else.
     Agent(String),
     Other,
@@ -897,7 +899,7 @@ impl Client {
                     }
                     // A `status` reply carries every status; a `spaces` broadcast carries none.
                     let fresh = matches!(message.as_ref(), ServerMsg::Status { .. });
-                    self.apply(layout, !fresh);
+                    let programs = self.apply(layout, !fresh);
                     // A page reads the layout only through its pane embeds; a `status` reply also carries
                     // wheeld's offer, which any page reads. Another agent's broadcast redraws no other page.
                     if fresh {
@@ -926,7 +928,7 @@ impl Client {
                         // The strip needs a reading: ask for one unless the last is recent (askUsage(dueOnly: true)).
                         self.refresh_usage(true);
                     }
-                    Took::Layout
+                    if programs { Took::Programs } else { Took::Layout }
                 }
                 None => {
                     if self.on_conversations_message(message.as_ref()) || self.on_earlier_message(message.as_ref()) || self.on_pane_info_message(message.as_ref()) || self.on_sidebar_reply(message.as_ref()) || self.on_pane_reply(message.as_ref()) || self.on_close_reply(message.as_ref()) || self.on_title_message(message.as_ref()) || self.on_settings_reply(message.as_ref()) || self.on_palette_reply(message.as_ref()) || self.on_toast_message(message.as_ref()) || self.on_procs_message(message.as_ref()) || self.on_plugin_message(message.as_ref()) || self.on_running_message(message.as_ref()) || self.on_files_message(message.as_ref()) || self.on_feed_message(message.as_ref()) {
@@ -1264,10 +1266,11 @@ impl Client {
         }
     }
     /// The daemon's layout replaces ours, dragged ratios included.
-    pub fn apply(&mut self, mut layout: Layout, keep_statuses: bool) {
+    pub fn apply(&mut self, mut layout: Layout, keep_statuses: bool) -> bool {
         if keep_statuses {
             layout.keep_statuses(&self.spaces);
         }
+        let programs = self.solo.is_none() && !self.awaiting_layout && self.overrides.is_empty() && self.sessions == layout.sessions && crate::layout::only_programs_differ(&self.spaces, &layout.spaces);
         let old_root = self.space().map(|s| s.root.clone());
         // Read the outgoing layout too: it names the agents whose composers are about to move.
         self.keys.learn(&self.spaces);
@@ -1290,11 +1293,11 @@ impl Client {
             // A pane drawn alone keeps to the space holding it; no session or window places it.
             self.solo_follow();
             self.ask_space_settings();
-            return;
+            return programs;
         }
         self.animate_layout(old_root, &dragged);
         if self.follow_little_space() {
-            return;
+            return programs;
         }
         // The session shown stays unless it is gone; a space shown stays while its session
         // holds it. A session that holds the space asked for (a new window's) is the one shown.
@@ -1333,6 +1336,7 @@ impl Client {
         self.retry_pending_zoom();
         self.refresh_command_palette();
         self.sync_view();
+        programs
     }
     /// Ask for the shown space's settings once, for its `chat.footer.artifact` and `terminal.*`.
     fn ask_space_settings(&mut self) {
@@ -3427,7 +3431,9 @@ impl Client {
     /// state changed since the last notify.
     pub fn invalidate_changed_bodies(&mut self, cx: &mut App) {
         let changed = self.plugins.take_changed();
-        self.bodies.mark(|_| true, changed, cx);
+        // A notify may be an embedded terminal's selection, scroll or cursor.
+        let embedding = self.term_embed_hosts(None);
+        self.bodies.mark(|_| true, |pane| changed(pane) || embedding.contains(pane), cx);
     }
     fn pane_element(&mut self, p: &Placed, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
         let r = p.rect;

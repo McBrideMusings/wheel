@@ -72,8 +72,10 @@ pub struct Put {
     pub body: Vec<u8>,
 }
 
-/// Ask over `io`, an open stream to the wheeld whose address is `authority` (`host:port`).
-pub async fn get(io: Box<dyn Io>, authority: &str, token: &str, ask: &Ask) -> Result<Reply, String> {
+/// A request's body, the whole of it in hand.
+type Body = http_body_util::Full<hyper::body::Bytes>;
+
+fn get_request(authority: &str, token: &str, ask: &Ask) -> Result<hyper::Request<Body>, String> {
     let mut request = hyper::Request::get(target(ask))
         .header("host", authority)
         .header("authorization", format!("Bearer {token}"));
@@ -83,29 +85,20 @@ pub async fn get(io: Box<dyn Io>, authority: &str, token: &str, ask: &Ask) -> Re
     if let Some((first, last)) = ask.range {
         request = request.header("range", format!("bytes={first}-{last}"));
     }
-    let request = request
-        .body(http_body_util::Empty::<hyper::body::Bytes>::new())
-        .map_err(|e| e.to_string())?;
-    exchange(io, authority, request).await
+    request.body(Body::default()).map_err(|e| e.to_string())
 }
 
-/// Ask over `io` for a signed link to the file `ask` names (`POST /file/link`): the reply's body
-/// is its path on wheeld's address, `/file/link/<id>/<name>`, which serves the file with no token.
-pub async fn link(io: Box<dyn Io>, authority: &str, token: &str, ask: &Ask) -> Result<Reply, String> {
+fn link_request(authority: &str, token: &str, ask: &Ask) -> Result<hyper::Request<Body>, String> {
     let target = target(ask).replacen("/file?", "/file/link?", 1);
-    let request = hyper::Request::post(target)
+    hyper::Request::post(target)
         .header("host", authority)
         .header("authorization", format!("Bearer {token}"))
         .header("content-length", 0)
-        .body(http_body_util::Empty::<hyper::body::Bytes>::new())
-        .map_err(|e| e.to_string())?;
-    exchange(io, authority, request).await
+        .body(Body::default())
+        .map_err(|e| e.to_string())
 }
 
-/// Send `put` over `io`, an open stream to the wheeld whose address is `authority`. For a Files
-/// pane's file the reply's `etag` is the version written, and a 412 says the file moved on since
-/// `if_match`.
-pub async fn put(io: Box<dyn Io>, authority: &str, token: &str, put: Put) -> Result<Reply, String> {
+fn put_request(authority: &str, token: &str, put: Put) -> Result<hyper::Request<Body>, String> {
     let mut request = hyper::Request::put(put.target)
         .header("host", authority)
         .header("authorization", format!("Bearer {token}"))
@@ -113,19 +106,29 @@ pub async fn put(io: Box<dyn Io>, authority: &str, token: &str, put: Put) -> Res
     if let Some(tag) = &put.if_match {
         request = request.header("if-match", tag);
     }
-    let request = request
-        .body(http_body_util::Full::new(hyper::body::Bytes::from(put.body)))
-        .map_err(|e| e.to_string())?;
-    exchange(io, authority, request).await
+    request.body(Body::from(put.body)).map_err(|e| e.to_string())
+}
+
+/// Ask over `io`, an open stream to the wheeld whose address is `authority` (`host:port`).
+pub async fn get(io: Box<dyn Io>, authority: &str, token: &str, ask: &Ask) -> Result<Reply, String> {
+    exchange(io, authority, get_request(authority, token, ask)?).await
+}
+
+/// Ask over `io` for a signed link to the file `ask` names (`POST /file/link`): the reply's body
+/// is its path on wheeld's address, `/file/link/<id>/<name>`, which serves the file with no token.
+pub async fn link(io: Box<dyn Io>, authority: &str, token: &str, ask: &Ask) -> Result<Reply, String> {
+    exchange(io, authority, link_request(authority, token, ask)?).await
+}
+
+/// Send `put` over `io`, an open stream to the wheeld whose address is `authority`. For a Files
+/// pane's file the reply's `etag` is the version written, and a 412 says the file moved on since
+/// `if_match`.
+pub async fn put(io: Box<dyn Io>, authority: &str, token: &str, put: Put) -> Result<Reply, String> {
+    exchange(io, authority, put_request(authority, token, put)?).await
 }
 
 /// Send `request` over `io` and read the whole reply.
-async fn exchange<B>(io: Box<dyn Io>, authority: &str, request: hyper::Request<B>) -> Result<Reply, String>
-where
-    B: hyper::body::Body + Send + 'static,
-    B::Data: Send,
-    B::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
-{
+async fn exchange(io: Box<dyn Io>, authority: &str, request: hyper::Request<Body>) -> Result<Reply, String> {
     let method = request.method().clone();
     let failed = |e: hyper::Error| format!("{method} {authority}: {e}");
     let (mut sender, connection) = hyper::client::conn::http1::handshake(hyper_util::rt::TokioIo::new(io))
@@ -133,13 +136,18 @@ where
         .map_err(failed)?;
     tokio::spawn(connection);
     let reply = sender.send_request(request).await.map_err(failed)?;
+    read(reply).await.map_err(failed)
+}
+
+/// The whole of `reply`.
+async fn read(reply: hyper::Response<hyper::body::Incoming>) -> Result<Reply, hyper::Error> {
     let status = reply.status().as_u16();
     let header = |name: &str| reply.headers().get(name).and_then(|v| v.to_str().ok()).map(str::to_owned);
     let path = header(FILE_PATH_HEADER).map(|p| from_query_value(&p));
     let mime = header("content-type");
     let etag = header("etag");
     let total = header("content-range").and_then(|r| r.rsplit_once('/')?.1.parse().ok());
-    let body = reply.into_body().collect().await.map_err(failed)?.to_bytes().to_vec();
+    let body = reply.into_body().collect().await?.to_bytes().to_vec();
     Ok(Reply { status, path, mime, etag, total, body })
 }
 
@@ -154,8 +162,8 @@ fn put_deadline(len: usize) -> Duration {
     DEADLINE + Duration::from_secs(len as u64 / SLOWEST_UPLOAD)
 }
 
-/// Blocking requests this process has open at once. Each opens its own connection, and wheeld
-/// refuses a peer's new connections past a limit until they present a credential
+/// Blocking requests this process has open at once. Each holds a connection while it runs, and
+/// wheeld refuses a peer's new connections past a limit until they present a credential
 /// (`daemon/src/remote.rs`). A request over the cap waits for a place.
 const MAX_IN_FLIGHT: usize = 8;
 
@@ -194,78 +202,86 @@ impl Drop for Place<'_> {
 }
 
 /// [`get`] for a caller with no async runtime, to the wheeld whose socket is at `socket_url`
-/// (`ws://host:port/ws…`, or `wss://…` secured by `tls`). Blocks until answered.
+/// (`ws://host:port/ws…`, or `wss://…` secured by `tls`, which trusts `pin`). Blocks until
+/// answered, on a connection kept from an earlier request when there is one.
 pub fn get_blocking(
     socket_url: &str,
+    pin: Option<&str>,
     tls: Option<rustls::ClientConfig>,
     token: &str,
     ask: &Ask,
 ) -> Result<Reply, String> {
-    blocking(socket_url, tls, DEADLINE, async |io, authority| get(io, authority, token, ask).await)
+    blocking(socket_url, pin, tls, DEADLINE, |authority| get_request(authority, token, ask))
 }
 
 /// [`link`] for a caller with no async runtime, as [`get_blocking`] reaches wheeld.
 pub fn link_blocking(
     socket_url: &str,
+    pin: Option<&str>,
     tls: Option<rustls::ClientConfig>,
     token: &str,
     ask: &Ask,
 ) -> Result<Reply, String> {
-    blocking(socket_url, tls, DEADLINE, async |io, authority| link(io, authority, token, ask).await)
+    blocking(socket_url, pin, tls, DEADLINE, |authority| link_request(authority, token, ask))
 }
 
 /// [`put`] for a caller with no async runtime, as [`get_blocking`] reaches wheeld.
 pub fn put_blocking(
     socket_url: &str,
+    pin: Option<&str>,
     tls: Option<rustls::ClientConfig>,
     token: &str,
     write: Put,
 ) -> Result<Reply, String> {
     let deadline = put_deadline(write.body.len());
-    blocking(socket_url, tls, deadline, async |io, authority| put(io, authority, token, write).await)
+    blocking(socket_url, pin, tls, deadline, |authority| put_request(authority, token, write))
 }
 
 /// `GET target` on the wheeld whose socket is at `socket_url`, with its token: a file wheeld
 /// serves at a path of its own, such as an MCP server's logo. Blocks until answered.
 pub fn get_target_blocking(
     socket_url: &str,
+    pin: Option<&str>,
     tls: Option<rustls::ClientConfig>,
     token: &str,
     target: &str,
 ) -> Result<Reply, String> {
-    blocking(socket_url, tls, DEADLINE, async |io, authority| {
-        let request = hyper::Request::get(target)
+    blocking(socket_url, pin, tls, DEADLINE, |authority| {
+        hyper::Request::get(target)
             .header("host", authority)
             .header("authorization", format!("Bearer {token}"))
-            .body(http_body_util::Empty::<hyper::body::Bytes>::new())
-            .map_err(|e| e.to_string())?;
-        exchange(io, authority, request).await
+            .body(Body::default())
+            .map_err(|e| e.to_string())
     })
 }
 
-/// Open a stream to the wheeld whose socket is at `socket_url` and run `request` on it, on a
-/// runtime of its own, within [`DEADLINE`].
-fn blocking<T>(
+/// Send the request `request` makes for the wheeld's `host:port` and read the whole reply, within
+/// `deadline`, on a kept connection or a new one that is kept for the next.
+fn blocking(
     socket_url: &str,
+    pin: Option<&str>,
     tls: Option<rustls::ClientConfig>,
     deadline: Duration,
-    request: impl AsyncFnOnce(Box<dyn Io>, &str) -> Result<T, String>,
-) -> Result<T, String> {
+    request: impl FnOnce(&str) -> Result<hyper::Request<Body>, String>,
+) -> Result<Reply, String> {
     let at = Address::of(socket_url)?;
+    let peer = at.peer(pin);
+    let request = request(&at.authority)?;
+    let method = request.method().clone();
     // Waiting for a place is outside the deadline, which counts from the connect.
     let _place = IN_FLIGHT.enter();
-    runtime()?.block_on(async {
+    page_runtime()?.block_on(async {
         tokio::time::timeout(deadline, async {
-            let io = at.connect(tls).await?;
-            request(io, &at.authority).await
+            let (response, mut sender) = reply(&at, &peer, tls, request).await?;
+            let read = read(response).await.map_err(|e| format!("{method} {}: {e}", at.authority))?;
+            if sender.ready().await.is_ok() {
+                keep(peer, sender);
+            }
+            Ok(read)
         })
         .await
         .map_err(|_| format!("wheeld at {} did not answer in {}s", at.with_port, deadline.as_secs()))?
     })
-}
-
-fn runtime() -> Result<tokio::runtime::Runtime, String> {
-    tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| e.to_string())
 }
 
 /// Where a wheeld's socket URL says it listens.
@@ -292,6 +308,11 @@ impl Address {
         };
         let host = with_port.rsplit_once(':').map_or("", |(host, _)| host).trim_matches(['[', ']']).to_owned();
         Ok(Address { secure, authority, with_port, host })
+    }
+
+    /// What a kept connection to it, trusting `pin`, serves.
+    fn peer(&self, pin: Option<&str>) -> Peer {
+        Peer { secure: self.secure, address: self.with_port.clone(), pin: pin.map(str::to_owned) }
     }
 
     /// A stream to it: plain TCP, or TLS as `tls` trusts.
@@ -376,16 +397,16 @@ pub fn stop_pair() -> (Stop, Stopped) {
     (Stop(flag.clone()), Stopped(flag))
 }
 
-/// Page requests' connections, kept after a reply for the next one: opening one costs two round
-/// trips, and a video asks hundreds of times over. They live on a runtime of their own, which
-/// drives them between requests.
+/// The connections of page requests and blocking requests, kept after a reply for the next one:
+/// opening one costs two round trips, and a video asks hundreds of
+/// times over. They live on a runtime of their own, which drives them between requests.
 static IDLE: std::sync::Mutex<Vec<Idle>> = std::sync::Mutex::new(Vec::new());
 
-/// Kept per process.
+/// Idle ones kept per process.
 const IDLE_CAP: usize = 4;
 const IDLE_FOR: Duration = Duration::from_secs(20);
 
-type Sender = hyper::client::conn::http1::SendRequest<http_body_util::Full<hyper::body::Bytes>>;
+type Sender = hyper::client::conn::http1::SendRequest<Body>;
 
 /// What a kept connection was made to: it serves only a request that would make the same one.
 #[derive(Clone, PartialEq)]
@@ -429,7 +450,7 @@ fn keep(peer: Peer, sender: Sender) {
     }
     idle.push(Idle { peer, sender, since: std::time::SystemTime::now() });
     drop(idle);
-    // Closed on time, not at the next request: each holds one of wheeld's places.
+    // Closed on time, not at the next request: a process that asks nothing more would hold them open.
     tokio::spawn(async {
         tokio::time::sleep(IDLE_FOR).await;
         drop(self::idle());
@@ -438,7 +459,7 @@ fn keep(peer: Peer, sender: Sender) {
 
 /// Send `request` on a kept connection to `peer`, or a new one, and hand back the reply and the
 /// connection it came on.
-async fn reply(at: &Address, peer: &Peer, tls: Option<rustls::ClientConfig>, request: hyper::Request<http_body_util::Full<hyper::body::Bytes>>) -> Result<(hyper::Response<hyper::body::Incoming>, Sender), String> {
+async fn reply(at: &Address, peer: &Peer, tls: Option<rustls::ClientConfig>, request: hyper::Request<Body>) -> Result<(hyper::Response<hyper::body::Incoming>, Sender), String> {
     let method = request.method().clone();
     let failed = |e: hyper::Error| format!("{method} {}: {e}", at.authority);
     let mut request = request;
@@ -481,7 +502,7 @@ pub fn send_blocking(
     mut on: impl FnMut(Streamed),
 ) -> Result<(), String> {
     let at = Address::of(socket_url)?;
-    let peer = Peer { secure: at.secure, address: at.with_port.clone(), pin: pin.map(str::to_owned) };
+    let peer = at.peer(pin);
     let method = hyper::Method::from_bytes(send.method.as_bytes()).map_err(|e| e.to_string())?;
     let mut request = hyper::Request::builder().method(method.clone()).uri(&send.target).header("host", &at.authority).header("authorization", format!("Bearer {token}"));
     for (name, value) in &send.headers {
@@ -631,6 +652,54 @@ mod tests {
             assert_eq!(body, b"ok", "request {n}");
         }
         server.join().unwrap();
+    }
+
+    #[test]
+    fn two_blocking_fetches_use_one_connection() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("ws://{}/ws", listener.local_addr().unwrap());
+        // Every request is answered on the one connection accepted: a second would never be.
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            (0..3)
+                .map(|_| {
+                    let mut got = vec![0u8; 4096];
+                    let n = stream.read(&mut got).unwrap();
+                    stream.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\nok").unwrap();
+                    String::from_utf8_lossy(&got[..n]).into_owned()
+                })
+                .collect::<Vec<_>>()
+        });
+        let ask = super::Ask { path: "/a.png".into(), ..Default::default() };
+        for _ in 0..2 {
+            assert_eq!(super::get_blocking(&url, None, None, "tok", &ask).unwrap().body, b"ok");
+        }
+        let write = super::Put { target: "/render/1".into(), if_match: None, body: b"png".to_vec() };
+        assert_eq!(super::put_blocking(&url, None, None, "tok", write).unwrap().status, 200);
+        let sent = server.join().unwrap();
+        assert!(sent[0].starts_with("GET /file?") && sent[2].starts_with("PUT /render/1 "), "{sent:?}");
+    }
+
+    #[test]
+    fn a_put_the_server_read_and_never_answered_is_not_sent_again() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("ws://{}/ws", listener.local_addr().unwrap());
+        // Answers one fetch, then reads the write on the same connection and hangs up.
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut got = vec![0u8; 4096];
+            assert!(stream.read(&mut got).unwrap() > 0);
+            stream.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\nok").unwrap();
+            let n = stream.read(&mut got).unwrap();
+            (String::from_utf8_lossy(&got[..n]).into_owned(), listener)
+        });
+        super::get_blocking(&url, None, None, "tok", &super::Ask { path: "/a.png".into(), ..Default::default() }).unwrap();
+        let write = super::Put { target: "/render/1".into(), if_match: None, body: b"png".to_vec() };
+        assert!(super::put_blocking(&url, None, None, "tok", write).is_err());
+        let (sent, listener) = server.join().unwrap();
+        assert!(sent.starts_with("PUT /render/1 "), "{sent}");
+        listener.set_nonblocking(true).unwrap();
+        assert!(listener.accept().is_err(), "the write was sent again on a new connection");
     }
 
     #[test]

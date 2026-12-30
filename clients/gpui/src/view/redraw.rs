@@ -46,12 +46,21 @@ impl Client {
             cx.notify();
         }
     }
+    /// Draw the window's next frame and the sidebar's tiles, every chat and page as it was.
+    pub(crate) fn redraw_tiles(&self, cx: &mut Context<Self>) {
+        self.redraw(cx);
+        self.redraw_sidebar(cx);
+    }
     /// Take one thing the connection reported and draw what it changed. Returns whether it was a layout.
     pub(crate) fn take(&mut self, event: Event, cx: &mut Context<Self>) -> bool {
         match self.on_event(event) {
             Took::Agent(agent) => self.redraw_agent(&agent, cx),
             Took::Layout => {
                 cx.notify();
+                return true;
+            }
+            Took::Programs => {
+                self.redraw_tiles(cx);
                 return true;
             }
             Took::Other => cx.notify(),

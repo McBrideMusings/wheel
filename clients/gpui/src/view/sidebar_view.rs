@@ -40,6 +40,12 @@ pub struct Sidebar {
 }
 
 impl Client {
+    /// Draw the sidebar again on the next frame, without a notify of the client.
+    pub(super) fn redraw_sidebar(&self, cx: &mut Context<Self>) {
+        if let Some(sidebar) = &self.sidebar_view {
+            sidebar.view.update(cx, |_, cx| cx.notify());
+        }
+    }
     /// The sidebar's cached view, placed where `sidebar_rect` says.
     pub(super) fn sidebar_cached(&mut self, cx: &mut Context<Self>) -> AnyView {
         let r = self.sidebar_rect();
