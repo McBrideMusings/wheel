@@ -591,7 +591,11 @@ impl Client {
         let pane = match message {
             ServerMsg::PluginSource { req, pane, chunk, source, modules, .. } => {
                 let Some(host) = self.plugins.get_mut(pane) else { return false };
-                if req.is_some() && *req == host.source_req {
+                if req.is_some() {
+                    // Asked again since: only the last answer is loaded.
+                    if *req != host.source_req {
+                        return true;
+                    }
                     host.source_req = None;
                 }
                 host.pane.load(source, modules.clone().into_iter().collect(), chunk);

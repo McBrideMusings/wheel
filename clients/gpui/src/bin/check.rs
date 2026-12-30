@@ -2336,6 +2336,19 @@ async fn transcript_cards(run: Run, agent_pane: String, agent_name: String, cli_
     ensure!(vx >= px0 && vx + vw <= px0 + pw + 0.5, "the card view {view} must sit inside the agent pane {pane_frame}");
     let s = wait(&native, "the card's page", |s| web_ready(s, &page_id), cx).await?;
     let bridge_entry = s["panes"][page_id.as_str()].clone();
+    // A file written into its folder loads the card's page again.
+    let card_file = PathBuf::from(std::env::var("WHEEL_CLIENT_HTML")?).join("index.html");
+    std::fs::write(&card_file, std::fs::read_to_string(&card_file)? + "\n")?;
+    let card_loads = |s: &Value| s["panes"][page_id.as_str()]["loads"].as_array().map_or(0, Vec::len);
+    let loaded = card_loads(&s);
+    for _ in 0..100 {
+        pump(&mut connection, 100, &mut layouts, window, cx).await?;
+        if card_loads(&native.status()) > loaded {
+            break;
+        }
+    }
+    let card_loads = card_loads(&native.status());
+    ensure!(card_loads == loaded + 1, "the card's page had loaded {loaded} times and one change to its file made it {card_loads}");
     draw(window, Some(output.join("client-cards.png")), cx)?;
     shot(&native, &output.join("cards"), cx).await?;
     // Zoomed, so the cards are drawn at a readable size: the GPUI frame with the card's page view
@@ -10711,7 +10724,7 @@ async fn server_lifecycle_and_restart(run: Run, native_panes: Vec<(String, Strin
     draw(window, Some(output.join("client-reconnected.png")), cx)?;
     let status_after = native.status();
     let identities_after: Vec<(String, String)> = native_panes.iter().map(|(id, _)| (id.clone(), identity(&status_after, id))).collect();
-    ensure!(identities_before.iter().zip(&identities_after).all(|(a, b)| a.1 != b.1), "a native view survived the restart: {identities_before:?} {identities_after:?}");
+    ensure!(identities_before == identities_after, "a page that nothing changed for opened again after the restart: {identities_before:?} {identities_after:?}");
     let banner_after = window.update(cx, |c, _, _| c.link.banner())?;
     ensure!(banner_after.is_empty(), "banner still shown after reconnect: {banner_after}");
     let final_status = native.status();

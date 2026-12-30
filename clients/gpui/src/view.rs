@@ -46,6 +46,7 @@ mod pane_feed;
 mod pane_image;
 mod rem;
 mod pane_info;
+mod page_reload;
 mod pairing_copy;
 mod panes;
 pub use panes::focus_target;
@@ -275,6 +276,8 @@ pub struct Client {
     /// The window holds this client and shows another: it draws nothing, reports no view and
     /// leaves the keyboard alone.
     parked: bool,
+    /// Which pages wheeld told to reload, and which of those this client has loaded again.
+    page_marks: wheel_gpui_core::page_marks::PageMarks,
     /// The wheeld a switch is waiting on before the window shows it.
     switching_to: Option<String>,
     /// How many times a new connection reset what this client held, and how many agent attaches
@@ -832,7 +835,7 @@ impl Client {
         let toast_sources = crate::toasts::Sources { server_restart_available: server::with(|s| s.control.available()).unwrap_or(false), ..Default::default() };
         let popped_frames = crate::popped::Frames::shared((!hidden).then(|| crate::popped::Frames::default_file(&endpoint.ws)));
         Self {
-            win: WindowState::default(), parked: false, switching_to: None, resets: 0, attaches: 0, native, hidden, window_id, sessions: vec![], session_id: prefer_session, reported: None, focused_space: None, space_focus: HashMap::new(), out, endpoint, spaces: Spaces::default(), space_id: prefer_space, overrides: HashMap::new(), zoomed: HashMap::new(), pending_zoom: None, motion: None, motion_hold: None, grid_drawn: HashMap::new(), ring: Default::default(), drawn_now: HashSet::new(), last_sizes: HashMap::new(), solo: None, terms: Default::default(), reduce_motion: false, unzoomed: None, zoom_fade: false, drag: None,
+            win: WindowState::default(), parked: false, page_marks: Default::default(), switching_to: None, resets: 0, attaches: 0, native, hidden, window_id, sessions: vec![], session_id: prefer_session, reported: None, focused_space: None, space_focus: HashMap::new(), out, endpoint, spaces: Spaces::default(), space_id: prefer_space, overrides: HashMap::new(), zoomed: HashMap::new(), pending_zoom: None, motion: None, motion_hold: None, grid_drawn: HashMap::new(), ring: Default::default(), drawn_now: HashSet::new(), last_sizes: HashMap::new(), solo: None, terms: Default::default(), reduce_motion: false, unzoomed: None, zoom_fade: false, drag: None,
             popped_frames, card_drag: None, toast_frames: Rc::default(), popovers: Rc::default(), card_frames: vec![], toast_motion: crate::toast_motion::Stack::new(crate::motion::duration().as_millis() as u64), toast_widths: Rc::default(), toast_clock: None, tray_store: crate::tray::Store::shared((!hidden).then(crate::tray::Store::default_file)), header_layout: crate::pane_header::Store::shared((!hidden).then(crate::pane_header::Store::default_file)), tray_open: None, tray_drag: None, tray_move: None,
             native_panes: vec![], awaiting_layout: true, opened: HashMap::new(), web_warmed: false, placed: HashMap::new(), pages: HashMap::new(), transcripts: HashMap::new(), columns: HashMap::new(), row_texts: RefCell::default(), frames: 0, follows_focus: false, attached: HashSet::new(), focus: Focus::default(), key_down: None, drafts: HashMap::new(), keys: Default::default(), pickers: HashMap::new(), pane_chips: Default::default(), link_chips: Default::default(), link_icons: HashMap::new(), attachments: HashMap::new(), file_drag: None, editing: HashMap::new(), sending_now: HashSet::new(), agent_reqs: HashMap::new(), composer_errors: HashMap::new(), spoken_reqs: HashMap::new(), unsent: HashMap::new(), inputs: HashMap::new(), fields: HashMap::new(), stale_inputs: HashSet::new(), handle, link: Link::Connecting,
             drawn: Rc::default(), pictures: Rc::default(), selection: None, text_pane: None, pending_down: None, pending_move: None, pending_up: false, links: links::LinkState::default(), chat_types: HashMap::default(), interface_type: None, chat_layouts: HashMap::default(), chat_open: HashMap::default(), highlights: RefCell::default(), wraps: Default::default(), images: images::ImageState::default(), files: files::FilesState::default(), diagrams: diagrams::Diagrams::default(), charts: charts::Charts::default(), parsed: RefCell::default(),
@@ -876,7 +879,8 @@ impl Client {
         match event {
             Event::Message(message) => match crate::layout::parse_layout(&message) {
                 Some(layout) => {
-                    if let ServerMsg::Status { agents, perms, uptime_secs, strips, .. } = message.as_ref() {
+                    if let ServerMsg::Status { agents, perms, uptime_secs, strips, reloads, .. } = message.as_ref() {
+                        self.page_marks.listed(reloads);
                         self.strips = strips.iter().map(|s| (s.space.clone(), s.clone())).collect();
                         let offer = message.offer();
                         self.offer_feeds(offer.as_ref().is_some_and(|o| o.has("feed_offer")));
@@ -900,6 +904,7 @@ impl Client {
                     // A `status` reply carries every status; a `spaces` broadcast carries none.
                     let fresh = matches!(message.as_ref(), ServerMsg::Status { .. });
                     let programs = self.apply(layout, !fresh);
+                    self.load_behind();
                     // A page reads the layout only through its pane embeds; a `status` reply also carries
                     // wheeld's offer, which any page reads. Another agent's broadcast redraws no other page.
                     if fresh {
@@ -939,10 +944,8 @@ impl Client {
                             self.spaces.apply_status(space, pane.as_deref(), status.clone(), space_status.clone());
                             return Took::Other;
                         }
-                        // `pane_reload`: a web pane's page opens again, a browser reloads its page, a plugin pane runs its script from the top.
-                        ServerMsg::PaneReload { .. } if self.parked => return Took::Other,
-                        ServerMsg::PaneReload { pane, .. } => {
-                            self.reload_shown(pane);
+                        ServerMsg::PaneReload { pane, mark } => {
+                            self.told_to_reload(pane, *mark);
                             return Took::Other;
                         }
                         ServerMsg::FileChanged { path, cwd, resolved, found } => {
@@ -1143,17 +1146,14 @@ impl Client {
                 }
             },
             Event::Up(endpoint) => {
-                // The daemon may have restarted: its terminals and its token are new, so every
-                // native view is closed and opens again against the new endpoint and layout. A
+                // The daemon may have restarted: its terminals are new. A page that loaded whole stays
+                // (`close_lost_views`), and loads again only when its mark says its files changed. A
                 // plugin pane keeps its script's state and asks the new endpoint for its script
                 // (`plugin_link_up`).
                 if self.link != Link::Connecting {
                     self.resets += 1;
                     self.log(format!("server {}: new connection, reset", self.endpoint.server()));
-                    for id in self.opened.keys().cloned().collect::<Vec<_>>() {
-                        self.native.close(&id);
-                    }
-                    self.opened.clear();
+                    self.close_lost_views(&endpoint);
                     self.awaiting_layout = true;
                     self.placed.clear();
                     self.attached.clear();
@@ -2961,21 +2961,6 @@ impl Client {
         let waiting = self.space().and_then(|s| s.shown().find(|l| l.id == pane)).filter(|l| self.native_view_waits(l)).cloned();
         if let Some(leaf) = waiting {
             self.open_native_view(&leaf);
-        }
-    }
-    /// Load what this window draws for `pane` again: its page, its plugin script, its file tree and file (unsaved
-    /// edits kept), or the settings.
-    pub(super) fn reload_shown(&mut self, pane: &str) {
-        self.log(format!("pane {pane}: reloading what this window shows"));
-        self.open_waiting_view(pane);
-        self.reload_embedded_page(pane);
-        if self.opened.contains_key(pane) {
-            self.native.reload(pane);
-        }
-        self.reload_plugin(pane);
-        self.files_reload(pane);
-        if self.spaces.shown_pane(pane).is_some_and(|l| l.kind == "settings") {
-            self.ask_settings();
         }
     }
     /// Close the view of a pane that left, switched to a kind with no page view, or was

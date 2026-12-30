@@ -423,6 +423,7 @@ impl Client {
         self.win = state;
         self.parked = false;
         self.native.unpark();
+        self.load_behind();
         self.sync_overlay();
         self.rebuild_keymap();
         self.sync_view();

@@ -861,11 +861,9 @@ impl Client {
         }
     }
 
-    /// `pane_reload` of page `id`: every embed showing that artifact page opens it again.
-    pub(super) fn reload_embedded_page(&self, id: &str) {
-        for (key, _) in self.embed_slots.iter().filter(|(_, (what, _))| matches!(what, Embedded::Artifact { id: i, .. } if i == id)) {
-            self.native.reload_embed(key);
-        }
+    /// The slots of the embeds showing artifact page `id`.
+    pub(super) fn embeds_of_page(&self, id: &str) -> Vec<String> {
+        self.embed_slots.iter().filter(|(_, (what, _))| matches!(what, Embedded::Artifact { id: i, .. } if i == id)).map(|(key, _)| key.clone()).collect()
     }
 
     /// Each previewed page's WebView, Map and VideoStream in its native slot: opened with what it

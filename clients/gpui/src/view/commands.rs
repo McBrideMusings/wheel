@@ -505,8 +505,7 @@ impl Client {
         }
     }
     /// Reload what `pane` shows. A browser loads this Mac's page again, a loading one too, and no other
-    /// client's. Any other kind sends `pane_reload` for the source; a mirror's own page is drawn under its own
-    /// id, which that message does not name, so it is reloaded here.
+    /// client's. Any other kind sends `pane_reload` for the source, and wheeld tells the source and its mirrors.
     fn reload_now(&mut self, pane: &str) {
         let Some(leaf) = self.spaces.shown_pane(pane) else { return };
         let target = reload_target(&leaf).to_owned();
@@ -520,9 +519,6 @@ impl Client {
                 self.browser_press(pane, Press::Reload);
             }
             return;
-        }
-        if target != pane {
-            self.reload_shown(pane);
         }
         self.send_layout(|req| ClientMsg::PaneReload { req: Some(req), pane: target, set: Default::default(), unset: vec![] });
     }
