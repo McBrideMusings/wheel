@@ -104,7 +104,8 @@ pub fn merge(list: &[Server], own: &[String], peers: &[(Peer, Probe)], announced
     }
     for a in announced {
         let host = a.host.trim_end_matches('.');
-        let short = host.split('.').next().unwrap_or_default().to_ascii_lowercase();
+        // wheeld announces a host name of its own, so the machine is known by the instance name.
+        let short = a.name.split('.').next().unwrap_or_default().to_ascii_lowercase();
         let address = Some(format!("https://{host}:{}", a.port));
         if mine(&short) || listed(list, &[&short, host, &a.name], &a.id) {
             continue;
@@ -220,14 +221,14 @@ mod tests {
         let dev = Server { id: "d".into(), label: "dev".into(), addresses: vec![Address { route: Route::Ssh, url: "ssh://me@dev".into(), fingerprint: String::new(), device: String::new() }], answered: None, enabled: true };
         let (no, ssh, https) = (Probe::default(), Probe { ssh: true, ..Default::default() }, Probe { https: true, ..Default::default() });
         let peers = [(peer("dev"), ssh), (peer("wheel-dev"), https), (peer("agent"), ssh), (peer("wheel-agent"), https), (peer("tower"), ssh), (peer("idp"), no)];
-        let lan = [Announced { name: "tower".into(), host: "tower.local.".into(), port: 7430, id: "t".into() }, Announced { name: "dev".into(), host: "dev.local.".into(), port: 7430, id: "d".into() }];
+        let lan = [Announced { name: "tower".into(), host: "wheel-t.local.".into(), port: 7430, id: "t".into() }, Announced { name: "dev".into(), host: "wheel-d.local.".into(), port: 7430, id: "d".into() }];
         let rows: Vec<_> = merge(&[dev.clone()], &[], &peers, &[]).into_iter().map(|f| (f.name, f.address)).collect();
         assert_eq!(rows, [("agent".to_owned(), Some("https://wheel-agent.t.ts.net".to_owned())), ("tower".to_owned(), None)]);
         let with_lan = merge(&[dev], &[], &peers, &lan);
         assert_eq!(with_lan.len(), 2);
-        assert_eq!(with_lan[1].address.as_deref(), Some("https://tower.local:7430"));
+        assert_eq!(with_lan[1].address.as_deref(), Some("https://wheel-t.local:7430"));
         // A tailnet peer that answers nothing still gets its row from the local network.
-        let quiet = merge(&[], &[], &[(peer("studio"), no)], &[Announced { name: "studio".into(), host: "studio.local.".into(), port: 7430, id: "s".into() }]);
+        let quiet = merge(&[], &[], &[(peer("studio"), no)], &[Announced { name: "studio".into(), host: "wheel-s.local.".into(), port: 7430, id: "s".into() }]);
         assert_eq!(quiet.len(), 1);
     }
 
