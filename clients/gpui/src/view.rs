@@ -851,7 +851,6 @@ impl Client {
         }
     }
 
-    /// Take one thing the connection reported. Returns true when it was a layout.
     /// Draw what `on_event` changed.
     pub fn redraw_after_event(&mut self, cx: &mut Context<Self>) {
         if std::mem::take(&mut self.programs_only) { self.redraw_tiles(cx) } else { cx.notify() }
@@ -869,6 +868,7 @@ impl Client {
         }
     }
 
+    /// Take one thing the connection reported. Returns true when it was a layout.
     pub fn on_event(&mut self, event: Event) -> bool {
         self.programs_only = false;
         let layout = self.take_event(event);

@@ -450,7 +450,7 @@ fn keep(peer: Peer, sender: Sender) {
     }
     idle.push(Idle { peer, sender, since: std::time::SystemTime::now() });
     drop(idle);
-    // Closed on time, not at the next request: each holds one of wheeld's places.
+    // Closed on time, not at the next request: a process that asks nothing more would hold them open.
     tokio::spawn(async {
         tokio::time::sleep(IDLE_FOR).await;
         drop(self::idle());
@@ -678,6 +678,28 @@ mod tests {
         assert_eq!(super::put_blocking(&url, None, None, "tok", write).unwrap().status, 200);
         let sent = server.join().unwrap();
         assert!(sent[0].starts_with("GET /file?") && sent[2].starts_with("PUT /render/1 "), "{sent:?}");
+    }
+
+    #[test]
+    fn a_put_the_server_read_and_never_answered_is_not_sent_again() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("ws://{}/ws", listener.local_addr().unwrap());
+        // Answers one fetch, then reads the write on the same connection and hangs up.
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut got = vec![0u8; 4096];
+            assert!(stream.read(&mut got).unwrap() > 0);
+            stream.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\nok").unwrap();
+            let n = stream.read(&mut got).unwrap();
+            (String::from_utf8_lossy(&got[..n]).into_owned(), listener)
+        });
+        super::get_blocking(&url, None, None, "tok", &super::Ask { path: "/a.png".into(), ..Default::default() }).unwrap();
+        let write = super::Put { target: "/render/1".into(), if_match: None, body: b"png".to_vec() };
+        assert!(super::put_blocking(&url, None, None, "tok", write).is_err());
+        let (sent, listener) = server.join().unwrap();
+        assert!(sent.starts_with("PUT /render/1 "), "{sent}");
+        listener.set_nonblocking(true).unwrap();
+        assert!(listener.accept().is_err(), "the write was sent again on a new connection");
     }
 
     #[test]
