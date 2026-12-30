@@ -177,8 +177,8 @@ impl TaskOutputs {
             return Ok((clean(&held.text), held.truncated));
         }
         let path = task.output_path.as_deref().ok_or("the agent named no output file for this task")?;
-        let (raw, truncated) = match read_end(Path::new(path), KEEP_BYTES as u64) {
-            Ok(read) => read,
+        let (raw, truncated) = match File::open(path).and_then(|mut file| read_end(&mut file, KEEP_BYTES as u64)) {
+            Ok(end) => (end.text, end.truncated),
             // Not written yet: the agent makes the file when the task first prints.
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => (String::new(), false),
             Err(e) => return Err(format!("cannot read {path}: {e}")),
@@ -196,25 +196,31 @@ type Tail = (Vec<String>, u64, Option<u64>);
 
 /// The file's last lines, size and time of last write; none while it does not exist.
 fn tail_file(path: &Path) -> std::io::Result<Option<Tail>> {
-    let meta = match std::fs::metadata(path) {
-        Ok(meta) => meta,
+    let mut file = match File::open(path) {
+        Ok(file) => file,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(e),
     };
-    let bytes = meta.len();
-    let last_ms = (bytes > 0)
-        .then(|| meta.modified().ok())
+    let end = read_end(&mut file, TAIL_REACH)?;
+    let last_ms = (end.bytes > 0)
+        .then(|| file.metadata().and_then(|m| m.modified()).ok())
         .flatten()
         .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
         .map(|d| d.as_millis() as u64);
-    let (raw, _) = read_end(path, TAIL_REACH)?;
-    Ok(Some((last_lines(&raw, TAIL_LINES), bytes, last_ms)))
+    Ok(Some((last_lines(&end.text, TAIL_LINES), end.bytes, last_ms)))
 }
 
-/// The last `reach` bytes of the file, read by seeking from its end, never the whole file, and
-/// whether anything before them was left out.
-fn read_end(path: &Path, reach: u64) -> std::io::Result<(String, bool)> {
-    let mut file = File::open(path)?;
+/// The end of a file, as one read of it found it.
+struct FileEnd {
+    text: String,
+    /// The file's size where the read stopped, so it always matches the end of `text`.
+    bytes: u64,
+    /// Whether anything before `text` was left out.
+    truncated: bool,
+}
+
+/// The last `reach` bytes of the file, read by seeking from its end, never the whole file.
+fn read_end(file: &mut File, reach: u64) -> std::io::Result<FileEnd> {
     let len = file.metadata()?.len();
     let start = len.saturating_sub(reach);
     file.seek(SeekFrom::Start(start))?;
@@ -227,7 +233,7 @@ fn read_end(path: &Path, reach: u64) -> std::io::Result<(String, bool)> {
             text.drain(..=at);
         }
     }
-    Ok((text, start > 0))
+    Ok(FileEnd { text, bytes: start + buf.len() as u64, truncated: start > 0 })
 }
 
 /// The output as it reads on a terminal: escape sequences dropped, and a carriage return
@@ -319,11 +325,36 @@ mod tests {
         assert_eq!(tail.last().unwrap(), "line 19999");
         assert_eq!(bytes, body.len() as u64);
         assert!(last.is_some());
-        let (text, truncated) = read_end(&path, 100).unwrap();
+        let FileEnd { text, truncated, .. } = read_end(&mut File::open(&path).unwrap(), 100).unwrap();
         assert!(truncated);
         assert!(text.ends_with("line 19999\n"));
         assert!(text.starts_with("line "), "the cut first line is dropped: {text:?}");
         assert_eq!(tail_file(&dir.join("missing")).unwrap(), None);
+    }
+
+    #[test]
+    fn a_tail_read_while_the_file_grows_names_the_size_of_the_lines_it_read() {
+        let dir = crate::test_support::scratch();
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("grows.output");
+        let body: String = (0..20_000).map(|n| format!("line {n:06}\n")).collect();
+        let (first, rest) = body.split_at("line 000000\n".len());
+        std::fs::write(&path, first).unwrap();
+        let writer = std::thread::spawn({
+            let (path, rest) = (path.clone(), rest.to_owned());
+            move || {
+                let mut file = std::fs::OpenOptions::new().append(true).open(path).unwrap();
+                for line in rest.split_inclusive('\n') {
+                    std::io::Write::write_all(&mut file, line.as_bytes()).unwrap();
+                }
+            }
+        });
+        while !writer.is_finished() {
+            let (tail, bytes, _) = tail_file(&path).unwrap().unwrap();
+            // A read can end inside a line whose write is half done; the size ends there too.
+            assert_eq!(tail, last_lines(&body[..bytes as usize], TAIL_LINES));
+        }
+        writer.join().unwrap();
     }
 
     #[test]
