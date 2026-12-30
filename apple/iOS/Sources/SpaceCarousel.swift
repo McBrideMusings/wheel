@@ -1001,7 +1001,7 @@ private struct BackgroundedPage<Content: View>: View {
             Button { Log.info("tray: open \(pane.id)"); open = pane.id } label: {
                 HStack(spacing: 12) {
                     PaneIcon(kind: pane.kind)
-                    Text(model.mirror(pane.id)?.title ?? PhoneCommands.paneName(pane.kind, status: nil) ?? pane.id)
+                    Text(model.paneTitle(pane.id))
                         .foregroundStyle(.primary)
                         .lineLimit(1)
                     Spacer()

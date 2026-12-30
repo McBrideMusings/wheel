@@ -15,7 +15,7 @@ struct MachineAgentsView: View {
     let request: (AgentRow, PermInfo) -> Void
 
     private func entry(_ row: AgentRow) -> AgentEntry {
-        AgentEntry(id: row.id, title: row.space.paneNames[row.pane] ?? row.agent, space: row.space.name, machine: "", state: row.rank.cardState)
+        AgentEntry(id: row.id, title: row.space.paneNames[row.pane] ?? AgentInfo.title(of: row.harness), space: row.space.name, machine: "", state: row.rank.cardState)
     }
 
     @Namespace private var cards
@@ -110,7 +110,7 @@ private struct AgentViewRow: View {
                         .background(Racks.Tone.needsYou.color.opacity(0.16), in: Circle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Request from \(row.agent)")
+                .accessibilityLabel("Request from \(card.title)")
                 .accessibilityIdentifier("request \(row.agent)")
             }
         }

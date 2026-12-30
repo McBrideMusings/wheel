@@ -22,6 +22,7 @@ P1="$(w space ls | jq -r --arg s "$S" '[.spaces[] | select(.id==$s) | .root | ..
 P2="$(w pane split "$P1" right)"
 w pane start "$P1" agent >/dev/null
 w pane start "$P2" terminal >/dev/null
+w pane rename "$P1" "Fix the parser" >/dev/null
 w pane focus "$P1" >/dev/null
 
 status_of() { w space ls | jq -r --arg p "$1" '.. | objects | select(.id? == $p and .node? == "pane") | .status.kind // ""'; }

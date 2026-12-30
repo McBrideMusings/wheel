@@ -82,7 +82,9 @@ private struct AgentTile: View {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 8) {
                         PaneTile.agent(row.harness).image(size: 18).accessibilityHidden(true)
-                        if let chat { ChatTitle(chat: chat, fallback: row.agent) } else { Text(row.agent).font(.body.weight(.semibold)) }
+                        if let name = row.space.paneNames[row.pane] { Text(name).font(.body.weight(.semibold)).foregroundStyle(.primary) }
+                        else if let chat { ChatTitle(chat: chat, fallback: AgentInfo.title(of: row.harness)) }
+                        else { Text(AgentInfo.title(of: row.harness)).font(.body.weight(.semibold)) }
                         if showsState, row.backgrounded {
                             Text("backgrounded").font(.caption2).foregroundStyle(.secondary)
                                 .padding(.horizontal, 5).padding(.vertical, 1)

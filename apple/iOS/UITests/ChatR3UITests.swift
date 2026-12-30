@@ -32,10 +32,10 @@ final class ChatR3UITests: XCTestCase {
         XCTAssertLessThan(abs(back.frame.midY - stack.frame.midY), 1, "the header's controls share a line")
         // The title's label holds the name and `space · session · machine`.
         let title = String(header.label.split(separator: ",").first ?? "")
-        XCTAssertFalse(title.isEmpty, "the pill names the session: \(header.label)")
+        XCTAssertEqual(title, "Fix the parser", "the header names the pane: \(header.label)")
         XCTAssertTrue(header.label.contains(" · "), "the second line is space, session and machine: \(header.label)")
 
-        // Idle and empty (§4.6): the placeholder names the session, and the action button is Voice.
+        // Idle and empty (§4.6): the placeholder names the pane, and the action button is Voice.
         let field = app.textViews.firstMatch
         XCTAssertTrue(app.staticTexts["Reply to \(title) or hold to talk"].waitForExistence(timeout: 10), "the idle placeholder")
         let voice = app.buttons["voice mode"], send = app.buttons["composer send"], stop = app.buttons["composer stop"]
@@ -146,6 +146,8 @@ final class ChatR3UITests: XCTestCase {
         card.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.5)).tap()
         XCTAssertTrue(app.descendants(matching: .any)["request sheet"].waitForExistence(timeout: 5), "a tap on the strip opens the request")
         shot("permission-sheet")
+        // The request is described, so a subagent asked: "<pane name>, <subagent>".
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "\(title), ")).firstMatch.exists, "the sheet names the pane that asks")
         app.swipeDown(velocity: .fast)
         XCTAssertTrue(waitGone(app.descendants(matching: .any)["request sheet"]), "the sheet closes")
         XCTAssertTrue(card.exists, "the request still waits")

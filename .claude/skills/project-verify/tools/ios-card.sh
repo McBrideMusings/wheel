@@ -57,7 +57,7 @@ ID="$($WHEEL --url ws://127.0.0.1:$PORT/ws --token-file "$INST/token" perm list 
 check "a pane card goes into A's transcript" w agent card --agent "$PA" --pane "$PB"
 check "an artifact card goes into A's transcript" w agent card --agent "$PA" --artifact build-status
 check "the phone draws the pane card with B's request" poll 30 plog "card in .*: pane $PB (agent, Deploy watcher, .*) request $ID reply"
-check "B's request card shows above A's composer" poll 5 plog "permission card $ID:"
+check "B's request strip shows above A's composer" poll 5 plog "permission strip $ID:"
 check "the pane card shows B's latest reply" poll 5 plog "card in .*: pane $PB .* reply echo: watching the deploy"
 check "the phone draws the artifact card as a link" poll 10 plog "card in .*: artifact build-status link page k"
 sleep 2
@@ -72,5 +72,13 @@ check "the pane card drops the request once it is answered" poll 20 since "card 
 sleep 2
 xcrun simctl io "$UDID" screenshot "$SHOTS/card-phone-answered.png" >/dev/null 2>&1
 echo "     shot $SHOTS/card-phone-answered.png"
+w agent wait "$PB" --timeout 20 >/dev/null
+bg w agent send "$PB" "question"
+check "B's question is waiting" poll 20 bash -c "[ -n \"\$($WHEEL --url ws://127.0.0.1:$PORT/ws --token-file $INST/token perm list | jq -r '.[0].id // empty')\" ]"
+QID="$($WHEEL --url ws://127.0.0.1:$PORT/ws --token-file "$INST/token" perm list | jq -r '.[0].id // empty')"
+check "B's question card shows above A's composer" poll 10 plog "permission card $QID:"
+sleep 2
+xcrun simctl io "$UDID" screenshot "$SHOTS/card-phone-question.png" >/dev/null 2>&1
+echo "     shot $SHOTS/card-phone-question.png"
 [ "$FAIL" -eq 0 ] || { echo "--- phone.log"; grep -i "card\|web pane" "$PLOG" | tail -30; }
 finish

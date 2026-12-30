@@ -87,7 +87,8 @@ struct AgentPane: View {
                     .padding(.top, Racks.Space.gap)
             } else if let perm = asking.first {
                 PermissionCard(perm: perm, count: asking.count, answer: model.answer, mcp: perm.mcpCard(machine: model.serverName), logo: model.mcpLogo,
-                               asker: perm.agent == chat.name ? nil : "\(perm.agent) \(perm.isQuestion ? "asks" : "wants to run")")
+                               name: model.askerName(perm.agent),
+                               asker: perm.agent == chat.name ? nil : "\(model.askerName(perm.agent)) \(perm.isQuestion ? "asks" : "wants to run")")
                     .padding(.horizontal, Racks.Space.bottomSide)
                     .padding(.top, Racks.Space.gap)
             }
@@ -100,7 +101,7 @@ struct AgentPane: View {
             }
             Composer(
                 placeholder: chat.isBusy ? "Queue for after this turn…"
-                    : "Reply to \(AgentInfo.title(of: agent)) or hold to talk",
+                    : "Reply to \(model.paneTitle(pane)) or hold to talk",
                 draft: $chat.draft,
                 error: chat.error,
                 enabled: model.isConnected,
@@ -137,7 +138,7 @@ struct AgentPane: View {
         // The Racks style is dark only (HANDOFF.md §1); the chat's system colours follow it.
         .environment(\.colorScheme, .dark)
         .sheet(item: $requestShown) { perm in
-            RequestSheet(perm: perm, mcp: perm.mcpCard(machine: model.serverName), logo: model.mcpLogo) { perm, choice in
+            RequestSheet(perm: perm, name: model.askerName(perm.agent), mcp: perm.mcpCard(machine: model.serverName), logo: model.mcpLogo) { perm, choice in
                 model.answer(perm, choice)
                 requestShown = nil
             }
@@ -252,6 +253,8 @@ struct PermissionCard: View {
     /// An MCP call's card and where its logo comes from.
     var mcp: McpCard? = nil
     var logo: (String) async -> UIImage? = { _ in nil }
+    /// The asking agent's pane name.
+    let name: String
     /// Who is asking, when the asker is not an agent: a web pane's refresh command.
     var asker: String?
 
@@ -259,7 +262,7 @@ struct PermissionCard: View {
         VStack(alignment: .leading, spacing: Racks.Space.gap) {
             HStack(spacing: Racks.Space.gapSmall) {
                 Circle().fill(Racks.Tone.needsYou.color).frame(width: Racks.Chat.permissionDot, height: Racks.Chat.permissionDot)
-                Text(asker.map { mcp == nil ? $0 : "\(perm.agent) \(mcp!.heading.prefix(1).lowercased() + mcp!.heading.dropFirst())" } ?? mcp?.heading ?? (perm.isQuestion ? "\(perm.agent) asks" : "Wants to run"))
+                Text(asker.map { mcp == nil ? $0 : "\(name) \(mcp!.heading.prefix(1).lowercased() + mcp!.heading.dropFirst())" } ?? mcp?.heading ?? (perm.isQuestion ? "\(name) asks" : "Wants to run"))
                     .font(.system(size: Racks.TypeRole.sectionHeader.size, weight: .semibold))
                     .foregroundStyle(Racks.Tone.needsYou.color)
                     .frame(maxWidth: .infinity, alignment: .leading)
