@@ -321,7 +321,9 @@ impl Client {
         if self.sessions.is_empty() {
             self.session_id = Some(session.to_owned());
         } else {
-            self.select_session(session);
+            // A session just made reaches the list of servers before it reaches this client's layout.
+            self.session_to_show = Some(session.to_owned());
+            self.show_made_session();
         }
     }
     /// The window is about to show another wheeld's client: everything loaded stays as it is, its

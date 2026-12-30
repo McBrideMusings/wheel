@@ -106,13 +106,13 @@ launch_app() {
 launch_app "$T/app.out" --space "$SA"
 W1=$(debug GET /state | field "d['window']")
 
-# One server: today's rows plus Add Remote Host…, no heading, the icon-only session button.
-debug POST "/titlemenu?window=$W1&action=open&menu=session" > /dev/null
+# One server: one heading, its sessions, New Session and Add Remote Host…; the host pill marks this Mac.
+debug POST "/switcher?window=$W1&action=open" > /dev/null
 M1=$(debug GET "/state?window=$W1")
-[ "$(echo "$M1" | field "[r['id'] for r in d['title']['menu']['rows']][-4:]")" = "['new-session', 'rename-session', 'close-session', 'add-server']" ] && [ "$(echo "$M1" | field "any(r['heading'] for r in d['title']['menu']['rows'])")" = False ] && pass "one server: the session menu reads as before, then Add Remote Host…" || fail "one-server menu: $(echo "$M1" | field "d['title']['menu']")"
-[ "$(echo "$M1" | field "[c['icon'] for c in d['title']['row'] if c['id'] == 'session']")" = "['rectangle.stack']" ] && pass "one server: the session button has no server mark" || fail "one-server session button: $(echo "$M1" | field "[c for c in d['title']['row'] if c['id'] == 'session']")"
+[ "$(echo "$M1" | field "[r['id'] for r in d['title']['menu']['rows']][-2:]")" = "['new-session', 'add-server']" ] && [ "$(echo "$M1" | field "[r['id'] for r in d['title']['menu']['rows'] if r['heading']]")" = "['host:local']" ] && pass "one server: the switcher lists its sessions, then New Session and Add Remote Host…" || fail "one-server switcher: $(echo "$M1" | field "d['title']['menu']")"
+[ "$(echo "$M1" | field "[c['icon'] for c in d['title']['row'] if c['id'] == 'host']")" = "['laptopcomputer']" ] && pass "one server: the host pill carries this Mac's mark" || fail "one-server host pill: $(echo "$M1" | field "[c for c in d['title']['row'] if c['id'] == 'host']")"
 [ -n "${SHOTS:-}" ] && mkdir -p "$SHOTS" && debug POST "/window/snapshot?window=$W1&path=$SHOTS/menu-one-server.png" > /dev/null
-debug POST "/titlemenu?window=$W1&action=close" > /dev/null
+debug POST "/switcher?window=$W1&action=close" > /dev/null
 
 PAIRED=$(debug POST "/servers/pair?name=gpui-check" "$(on "$T/b" "$BL" remote pair --address 127.0.0.1)")
 [ "$(echo "$PAIRED" | field "d.get('id')")" = "$B_ID" ] && pass "the app pairs with B ($B_ID)" || fail "pairing: $PAIRED"
@@ -219,7 +219,7 @@ done
 [ -n "${SHOTS:-}" ] && debug POST "/window/snapshot?window=$W2&path=$SHOTS/folder-picker-empty.png" >/dev/null
 debug POST "/key?window=$W2&keys=cmd%2Benter" >/dev/null
 for _ in $(seq 1 50); do
-  PICKED=$(picker "next((s['id'] for s in d['spaces'] if s['cwd'] == '$NESTED' and s['id'] == d['active']), '')")
+  PICKED=$(picker "next((s['id'] for s in d['spaces'] if '$NESTED' in s['dirs'].values() and s['id'] == d['active']), '')")
   [ -n "$PICKED" ] && break
   sleep 0.2
 done
@@ -231,17 +231,17 @@ fi
 [ -z "$PICKED" ] || on "$T/b" "$BL" space close "$PICKED" >/dev/null
 debug POST "/palette?action=close&window=$W2" >/dev/null
 
-# Two servers: the session menu groups by server (wheel-2aln.9).
+# Two servers: the switcher groups by server (wheel-2aln.9).
 for _ in $(seq 1 50); do [ "$(debug GET "/state?window=$W1" | field "sum(1 for g in d['directory'] if g['up'])")" = 2 ] && break; sleep 0.2; done
-debug POST "/titlemenu?window=$W1&action=open&menu=session" > /dev/null
+debug POST "/switcher?window=$W1&action=open" > /dev/null
 M2=$(debug GET "/state?window=$W1")
-[ "$(echo "$M2" | field "[r['id'] for r in d['title']['menu']['rows'] if r['heading']]")" = "['server:local', 'server:$B_ID']" ] && pass "two servers: a heading per server, this Mac first" || fail "two-server headings: $(echo "$M2" | field "[r['id'] for r in d['title']['menu']['rows']]")"
+[ "$(echo "$M2" | field "[r['id'] for r in d['title']['menu']['rows'] if r['heading']]")" = "['host:local', 'host:$B_ID']" ] && pass "two servers: a heading per server, this Mac first" || fail "two-server headings: $(echo "$M2" | field "[r['id'] for r in d['title']['menu']['rows']]")"
 B_ROW=$(echo "$M2" | field "next(r['id'] for r in d['title']['menu']['rows'] if r['id'].startswith('session:$B_ID:'))")
 [ -n "$B_ROW" ] && pass "B's sessions are listed under its heading ($B_ROW)" || fail "no session row of B"
-[ "$(echo "$M2" | field "[c['icon'] for c in d['title']['row'] if c['id'] == 'session']")" = "['laptopcomputer']" ] && pass "two servers: the session button carries this Mac's mark" || fail "two-server session button: $(echo "$M2" | field "[c for c in d['title']['row'] if c['id'] == 'session']")"
+[ "$(echo "$M2" | field "[c['icon'] for c in d['title']['row'] if c['id'] == 'host']")" = "['laptopcomputer']" ] && pass "two servers: the host pill carries this Mac's mark" || fail "two-server host pill: $(echo "$M2" | field "[c for c in d['title']['row'] if c['id'] == 'host']")"
 [ -n "${SHOTS:-}" ] && debug POST "/window/snapshot?window=$W1&path=$SHOTS/menu-two-servers.png" > /dev/null
 A_NAME=$(echo "$M2" | field "d['directory'][0]['name']")
-debug POST "/titlemenu?window=$W1&action=close" > /dev/null
+debug POST "/switcher?window=$W1&action=close" > /dev/null
 debug POST "/title?window=$W1&id=settings" > /dev/null
 [ "$(debug GET "/state?window=$W1" | field "d['settings']['title']")" = "Settings · $A_NAME" ] && pass "Settings names the window's server ($A_NAME)" || fail "settings title: $(debug GET "/state?window=$W1" | field "d['settings']")"
 [ -n "${SHOTS:-}" ] && debug POST "/window/snapshot?window=$W1&path=$SHOTS/settings-two-servers.png" > /dev/null
@@ -380,8 +380,8 @@ PLUGIN_AFTER=$(plugin_facts)
 debug POST "/sidebar?window=$W1&open=false" > /dev/null
 
 # Pressing B's session moves W1 to B.
-debug POST "/titlemenu?window=$W1&action=open&menu=session" > /dev/null
-debug POST "/titlemenu?window=$W1&action=select&item=$B_ROW" > /dev/null
+debug POST "/switcher?window=$W1&action=open" > /dev/null
+debug POST "/switcher?window=$W1&action=select&item=$B_ROW" > /dev/null
 for _ in $(seq 1 50); do [ "$(debug GET "/state?window=$W1" | field "d['window_server']")" = "$B_ID" ] && [ "$(debug GET "/state?window=$W1" | field "d['active']")" = "$SB" ] && break; sleep 0.2; done
 S1B=$(debug GET "/state?window=$W1")
 [ "$(echo "$S1B" | field "d['window_server']")" = "$B_ID" ] && [ "$(echo "$S1B" | field "d['active']")" = "$SB" ] && [ "$(echo "$S1B" | field "d['connection']")" = connected ] && pass "pressing B's session shows B's space $SB in $W1" || fail "after B's session row, $W1: $(echo "$S1B" | field "d['window_server'], d['active'], d['connection']")"
@@ -396,18 +396,18 @@ for _ in $(seq 1 50); do [ "$(on_b_saved)" = 2 ] && break; sleep 0.2; done
 # New Session on this Mac, asked from W1 while it shows B: A makes it and W1 moves back to show it.
 count() { on "$1" "$2" session ls --json | python3 -c 'import json,sys; d=json.load(sys.stdin); print(len(d if isinstance(d, list) else d.get("sessions", [])))'; }
 NA=$(count "$T/a" "$AL")
-debug POST "/titlemenu?window=$W1&action=open&menu=session" > /dev/null
-debug POST "/titlemenu?window=$W1&action=select&item=new-session:local" > /dev/null
+debug POST "/switcher?window=$W1&action=open" > /dev/null
+debug POST "/switcher?window=$W1&action=select&item=new-session:local" > /dev/null
 for _ in $(seq 1 50); do [ "$(count "$T/a" "$AL")" -gt "$NA" ] && [ "$(debug GET "/state?window=$W1" | field "d['window_server']")" = local ] && break; sleep 0.2; done
 NEW=$(on "$T/a" "$AL" session ls --json | python3 -c 'import json,sys; d=json.load(sys.stdin); d=d if isinstance(d, list) else d.get("sessions", []); print(d[-1]["id"])')
 [ "$(count "$T/a" "$AL")" -gt "$NA" ] && pass "New Session on this Mac makes a session on A ($NEW)" || fail "A's sessions stayed at $NA"
 S1A=$(debug GET "/state?window=$W1")
 [ "$(echo "$S1A" | field "d['window_server']")" = local ] && [ "$(echo "$S1A" | field "d['session']")" = "$NEW" ] && pass "$W1 moves back to A and shows the new session" || fail "after New Session on A, $W1: $(echo "$S1A" | field "d['window_server'], d['session']")"
 
-debug POST "/titlemenu?window=$W1&action=open&menu=session" > /dev/null
-debug POST "/titlemenu?window=$W1&action=select&item=session:local:$NEW" > /dev/null
+debug POST "/switcher?window=$W1&action=open" > /dev/null
+debug POST "/switcher?window=$W1&action=select&item=session:local:$NEW" > /dev/null
 for _ in $(seq 1 50); do [ "$(debug GET "/state?window=$W1" | field "d['window_server']")" = local ] && [ "$(debug GET "/state?window=$W1" | field "d['connection']")" = connected ] && break; sleep 0.2; done
-[ "$(debug GET "/state?window=$W1" | field "d['window_server']")" = local ] && pass "$W1 goes back to A from the menu" || fail "back to A: $(debug GET "/state?window=$W1" | field "d['window_server'], d['session']")"
+[ "$(debug GET "/state?window=$W1" | field "d['window_server']")" = local ] && pass "$W1 goes back to A from the switcher" || fail "back to A: $(debug GET "/state?window=$W1" | field "d['window_server'], d['session']")"
 
 [ -n "${SHOTS:-}" ] && mkdir -p "$SHOTS" && debug POST "/window/snapshot?window=$W2&path=$SHOTS/b-up.png" > /dev/null
 kill "${PIDS[1]}" 2>/dev/null; wait "${PIDS[1]}" 2>/dev/null

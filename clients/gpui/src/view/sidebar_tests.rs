@@ -156,3 +156,18 @@ fn the_title_row_says_no_session_once_wheeld_has_answered(cx: &mut TestAppContex
         assert_eq!(pill(c), "waiting for wheeld");
     }).unwrap();
 }
+
+#[gpui::test]
+fn a_session_preferred_before_it_is_listed_shows_once_it_is(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    rig.window.update(&mut rig.cx, |c, _, _| {
+        let session = |id: &str| wheel_gpui_core::layout::Session { id: id.into(), name: id.into(), spaces: vec![] };
+        c.sessions = vec![session("n1")];
+        c.session_id = Some("n1".into());
+        c.prefer_session("n2");
+        assert_eq!(c.session_id.as_deref(), Some("n1"));
+        c.sessions.push(session("n2"));
+        c.show_made_session();
+        assert_eq!(c.session_id.as_deref(), Some("n2"));
+    }).unwrap();
+}
