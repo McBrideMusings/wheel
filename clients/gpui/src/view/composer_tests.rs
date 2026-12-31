@@ -584,6 +584,16 @@ fn an_at_word_that_matches_no_pane_goes_out_as_typed(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn escape_shuts_the_at_list_that_matches_nothing(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    with_servers(&mut rig);
+    rig.typed("x @zzz");
+    rig.keys("escape");
+    let open = rig.window.update(&mut rig.cx, |c, _, _| c.mention_matches("a1").is_some()).unwrap();
+    assert!(!open, "Esc went to the list, not on to the turn");
+}
+
+#[gpui::test]
 fn escape_shuts_the_at_list_until_the_draft_changes(cx: &mut TestAppContext) {
     let mut rig = rig(cx);
     with_servers(&mut rig);

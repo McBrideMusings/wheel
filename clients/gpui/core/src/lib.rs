@@ -32,7 +32,7 @@ pub mod page_load;
 pub mod page_marks;
 pub mod pairing;
 pub mod pane_picker;
-pub mod pane_search;
+pub use wheel_chat::pane_search;
 pub mod pane_header;
 pub mod pane_mention;
 pub mod pane_menu;

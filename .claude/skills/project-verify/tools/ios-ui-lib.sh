@@ -80,7 +80,12 @@ ack() { touch "$SYNC/ack-$1"; }
 # It returns: the script calls finish as its last line, after any checks of its own.
 ios_ui_finish() {
   local test_exit
-  for _ in $(seq 1 120); do grep -qE "Test Suite 'Selected tests' (passed|failed)" "$SCR/xcodebuild.log" && break; sleep 0.5; done
+  # Time in the build queue is not the test's.
+  while [ ! -f "$SCR/started" ] && kill -0 "$TPID" 2>/dev/null; do sleep 1; done
+  for _ in $(seq 1 600); do
+    { kill -0 "$TPID" 2>/dev/null && ! grep -qE "Test Suite 'Selected tests' (passed|failed)" "$SCR/xcodebuild.log"; } || break
+    sleep 0.5
+  done
   if grep -q "Test Suite 'Selected tests' passed" "$SCR/xcodebuild.log"; then test_exit=0; else test_exit=1; fi
   kill "$TPID" 2>/dev/null
   TPID=""

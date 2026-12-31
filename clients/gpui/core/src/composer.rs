@@ -516,10 +516,6 @@ mod tests {
         names.iter().map(|n| Command { name: (*n).into(), description: String::new() }).collect()
     }
 
-    fn names(list: &[Command]) -> Vec<&str> {
-        list.iter().map(|c| c.name.as_str()).collect()
-    }
-
     #[test]
     fn arrows_choose_and_any_edit_starts_over() {
         let list = commands(&["clear", "compact", "review"]);
