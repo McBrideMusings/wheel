@@ -95,6 +95,8 @@ impl Client {
                 self.reveal_pane(&pane);
             }
         }
+        // Docked in a composer, voice's level moves that composer alone; the floating pill is the window's.
+        let composer = composer.or_else(|| self.voice_place().filter(|(_, place)| level_only && *place == voice::Place::Docked).map(|(agent, _)| agent));
         match composer {
             Some(agent) => SpeechDraw::Composer(agent),
             None if !level_only || self.voice.is_some() => SpeechDraw::All,

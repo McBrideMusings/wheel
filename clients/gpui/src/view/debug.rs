@@ -1425,7 +1425,7 @@ impl Client {
         let snippets: Vec<Value> = look.snippets.iter().map(|s| json!({ "label": s.label, "rect": rect(&format!("snippet:{}", s.label)) })).collect();
         let texts = self.footer_texts(agent);
         let page = (!texts.is_empty()).then(|| json!({ "texts": texts, "rect": rect("footer:page") }));
-        json!({ "footer": zone(false, "footer:zone"), "page": page, "header": zone(true, "header:zone"), "composer": rect("composer"), "hint": look.hint, "placeholder": look.placeholder, "snippets": snippets })
+        json!({ "footer": zone(false, "footer:zone"), "page": page, "header": zone(true, "header:zone"), "composer": rect("composer"), "voice": rect("voice"), "hint": look.hint, "placeholder": look.placeholder, "snippets": snippets })
     }
 }
 

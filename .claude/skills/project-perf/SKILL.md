@@ -26,6 +26,7 @@ Wheel; `--live` only reads the running one. Each records with the app's `POST /m
 | hidden turns | `bash .claude/skills/project-verify/tools/perf-hidden-turns.sh` | anything that animates or ticks in `clients/gpui`; a change to how a hidden space is hidden |
 | idle panes | `bash .claude/skills/project-verify/tools/perf-idle-panes.sh` | anything under `clients/gpui` that notifies the `Client` or changes what an agent chat shows |
 | dictation | `bash .claude/skills/project-verify/tools/perf-dictation.sh` (needs the downloaded speech models) | anything under `clients/gpui/src/speech` or that draws while dictation records |
+| voice | `bash .claude/skills/project-verify/tools/perf-voice.sh` (needs the downloaded voice models) | anything under `clients/gpui/src/speech`, `clients/gpui/src/view/voice.rs`, or what redraws while voice mode is on |
 | terminal print | `bash .claude/skills/project-verify/tools/perf-terminal-output.sh` | anything that notifies the `Client` from a stream or a timer; how a terminal's output redraws the window |
 | layout | `bash .claude/skills/project-verify/tools/grid-motion.sh` | anything under `clients/gpui`; a change to spaces or terminals |
 | build | `bash .claude/skills/project-verify/tools/perf-build.sh` | a test that runs cargo, a change to `Cargo.toml`, `.cargo/config.toml` or a build script |
@@ -166,6 +167,20 @@ words draw only the foot of the chat that records (`Client::redraw_speech`).
 | frames in 8 s | at least 40 | 83 | 83 |
 | draws of each chat beside the recording one | 5 | 0 | 83 |
 | main-thread CPU, 8 s | 1200 ms | 187 ms | 387 ms |
+
+## voice
+
+`perf-voice.sh`: three agent panes of 20 replies side by side, voice mode on the first. It reads 8 s of listening to a
+silent microphone, then 2 s of thinking, where the waveform ripples on a timer. A change of level draws only the foot
+of the chat voice mode is in.
+
+| Measure | Limit | Now | Broken |
+| --- | --- | --- | --- |
+| draws of each chat beside voice mode, 8 s of listening | 5 | 1 | 32 (every redraw notifies the `Client` while voice is on) |
+| frames in 2 s of thinking | 10 to 36 | 25 | 1 (a frame asked for on every redraw never comes: a hidden window has no display link) |
+| draws of each chat beside voice mode, thinking | 5 | 0 | |
+| draws of the conversation above the waveform, thinking | 5 | 1 | |
+| main-thread CPU, 2 s of thinking | 400 ms | 69 ms | |
 
 ## layout
 

@@ -31,8 +31,8 @@ impl Client {
         self.redraw_part(agent, |_| true, cx);
     }
     fn redraw_part(&mut self, agent: &str, part: fn(Part) -> bool, cx: &mut Context<Self>) {
-        // A card in any chat may show this agent, and voice mode draws one agent in another's pane.
-        if self.voice.is_some() || self.spaces.showing(agent).any(|l| self.card_panes.contains(&l.id)) {
+        // A card in any chat may show this agent.
+        if self.spaces.showing(agent).any(|l| self.card_panes.contains(&l.id)) {
             return cx.notify();
         }
         let page = self.plugins.take_changed();
