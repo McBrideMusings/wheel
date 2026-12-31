@@ -538,22 +538,21 @@ impl Client {
             .child(recorded(agent, &format!("voice-{id}"), &self.controls))
     }
 
-    /// Mute, where the composer's microphone is.
-    pub(super) fn voice_mute_button(&self, agent: &str, cx: &mut Context<Self>) -> gpui::AnyElement {
+    fn voice_mute_button(&self, agent: &str, cx: &mut Context<Self>) -> gpui::AnyElement {
         let muted = self.speech.voice.muted;
         self.voice_button(agent, "mute", if muted { "mic.slash.fill" } else { "mic" }, "m", muted, composer::ROW_BUTTON, cx)
             .tooltip(crate::tooltip::tip(if muted { "Unmute" } else { "Mute" })).into_any_element()
     }
 
-    /// The row's end in voice mode: Send again when words were not taken, `round` (Stop or Send) while
-    /// it applies, and X last.
+    /// The row's end in voice mode: Send again when words were not taken and `round` (Stop or Send) while
+    /// it applies, then Mute and X, which so never move under the pointer.
     pub(super) fn voice_end_buttons(&self, agent: &str, round: Option<gpui::AnyElement>, cx: &mut Context<Self>) -> gpui::AnyElement {
         let retry = self.unsent.contains_key(&self.keys.of(agent)).then(|| {
             let why = self.composer_errors.get(&self.keys.of(agent)).map_or_else(|| "Send again".to_owned(), |w| format!("Send again: {w}"));
             self.voice_button(agent, "retry", "arrow.clockwise", "↻", false, composer::ROW_BUTTON, cx).tooltip(crate::tooltip::tip(&why))
         });
         let end = self.voice_button(agent, "end", "xmark", "×", false, composer::ROW_BUTTON, cx).tooltip(crate::tooltip::tip("End voice mode (Esc)"));
-        div().flex_none().flex().items_center().gap(px(wheel_views::composer::ROW_GAP)).children(retry).children(round).child(end).into_any_element()
+        div().flex_none().flex().items_center().gap(px(wheel_views::composer::ROW_GAP)).children(retry).children(round).child(self.voice_mute_button(agent, cx)).child(end).into_any_element()
     }
 
     /// The voice session and where its pill draws this frame, among the panes the window shows.

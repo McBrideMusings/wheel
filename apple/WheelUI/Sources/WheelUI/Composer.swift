@@ -396,14 +396,14 @@ public struct Composer: View {
                 .expandedOnly(!collapsed)
                 ZStack {
                     #if os(iOS)
-                    if let talking { talking.muteButton }
-                    else if let dictation { DictateButton(owner: dictation) }
+                    if talking == nil, let dictation { DictateButton(owner: dictation) }
                     #endif
                 }
                 if let talking {
-                    // Stop and Send stay while they apply; X is always last.
+                    // Stop and Send come and go left of Mute, so Mute and X never move under a finger.
                     HStack(spacing: Racks.Space.gapSmall) {
                         if roundButton == .stop || hasContent { actionButton }
+                        talking.muteButton
                         talking.endButton
                     }
                 } else {

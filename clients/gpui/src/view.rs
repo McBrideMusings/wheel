@@ -3359,9 +3359,9 @@ impl Client {
         let ring = agent.filter(|_| !voiced).map(|a| context_ring(&p.leaf.id, a, t, raw, extras.figure, &self.controls, cx));
         // In a narrow pane the model chip gives way to voice mode's waveform and word.
         let config = if voiced && box_w < VOICE_CHIPS_LEAST { vec![] } else { config };
-        // Voice mode takes the microphone's place with Mute and ends the row with X.
+        // Voice mode takes the microphone's place and ends the row with Mute and X.
         let (mic, stop) = match agent.filter(|_| voiced) {
-            Some(a) => (Some(self.voice_mute_button(a, cx)), Some(self.voice_end_buttons(a, stop, cx))),
+            Some(a) => (None, Some(self.voice_end_buttons(a, stop, cx))),
             None => (mic, stop),
         };
         let over = cx.has_active_drag() && agent.is_some_and(|a| self.file_drag.as_ref().is_some_and(|(held, _)| held == a));
