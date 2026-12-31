@@ -1,4 +1,5 @@
 import SwiftUI
+import WheelChat
 import WheelKit
 
 // MARK: - Composer
@@ -33,9 +34,11 @@ public struct Composer: View {
     var onFocus: () -> Void = {}
     /// Changes when the caller wants the keyboard in the text box.
     var focusRequest = 0
-    /// The agent's skills and the character that starts one. Without both, no picker opens.
+    /// The agent's harness (`claude`, `codex`), its skills and the commands its session said it
+    /// accepts; `wheel-chat` decides from them what the picker offers. No harness, no picker.
+    var harness: String?
     var skills: [SkillInfo] = []
-    var skillPrefix: Character?
+    var commands: Set<String>?
     /// Whether a turn is running. With nothing typed, the send button becomes Stop and Escape stops
     /// the turn; with a draft, send queues the message behind the turn.
     var busy = false
@@ -75,8 +78,9 @@ public struct Composer: View {
         attach: (([ComposerDrop]) -> Void)? = nil,
         onFocus: @escaping () -> Void = {},
         focusRequest: Int = 0,
+        harness: String? = nil,
         skills: [SkillInfo] = [],
-        skillPrefix: Character? = nil,
+        commands: Set<String>? = nil,
         busy: Bool = false,
         stop: @escaping () -> Void = {},
         sendNow: @escaping () -> Void = {},
@@ -98,8 +102,9 @@ public struct Composer: View {
         self.busy = busy
         self.stop = stop
         self.sendNow = sendNow
+        self.harness = harness
         self.skills = skills
-        self.skillPrefix = skillPrefix
+        self.commands = commands
         self.placeholder = placeholder
         self._draft = draft
         self.error = error
@@ -129,12 +134,12 @@ public struct Composer: View {
     /// A draft the person closed the list on with Escape; the list stays shut until it changes.
     @State private var dismissedDraft: String?
 
-    /// The skills the draft's skill name so far matches, best first; empty when no picker is open.
-    private var matches: [SkillInfo] {
-        guard let skillPrefix, dismissedDraft != draft,
-              let query = SkillSearch.query(in: draft, prefix: skillPrefix)
-        else { return [] }
-        return SkillSearch.rank(query, in: skills)
+    /// The commands the draft's command name so far matches, best first; empty when no picker is open.
+    private var matches: [Command] {
+        guard let harness, dismissedDraft != draft, commandTyped(harness: harness, draft: draft) else { return [] }
+        return commandMatches(harness: harness, draft: draft,
+                              skills: skills.map { Command(name: $0.name, description: $0.description) },
+                              acceptedNames: commands.map(Array.init))
     }
 
     #if os(iOS)
@@ -172,8 +177,9 @@ public struct Composer: View {
     public var body: some View {
         VStack(alignment: .leading, spacing: Racks.Space.gapLarge) {
             let matches = matches
-            if !matches.isEmpty, let skillPrefix {
-                SkillList(matches: matches, prefix: skillPrefix, highlighted: min(highlighted, matches.count - 1)) { accept($0) }
+            if !matches.isEmpty, let prefix = harness.flatMap({ commandPrefix(harness: $0) }) {
+                SkillList(matches: matches, prefix: prefix, highlighted: min(highlighted, matches.count - 1)) { accept($0) }
+                    .onAppear { UILog.info("composer: command list open harness=\(harness ?? "-") matches=\(matches.count)") }
             }
             if !attachments.isEmpty {
                 AttachmentChips(attachments: attachments, remove: removeAttachment, retry: retryAttachment)
@@ -427,9 +433,10 @@ public struct Composer: View {
         return .handled
     }
 
-    private func accept(_ skill: SkillInfo) {
-        guard let skillPrefix else { return }
-        draft = "\(String(skillPrefix))\(skill.name) "
+    private func accept(_ command: Command) {
+        guard let harness else { return }
+        UILog.info("composer: command \(command.name)")
+        draft = commandAccepted(harness: harness, draft: draft, command: command)
     }
 
     private func insert(_ text: String) {
@@ -454,10 +461,10 @@ public enum ComposerRoundButton: Equatable, Sendable {
 /// The skills a typed prefix matches, best first, with the highlighted one shaded. A click picks
 /// a row; the keys are the composer's.
 private struct SkillList: View {
-    let matches: [SkillInfo]
-    let prefix: Character
+    let matches: [Command]
+    let prefix: String
     let highlighted: Int
-    let pick: (SkillInfo) -> Void
+    let pick: (Command) -> Void
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -465,23 +472,35 @@ private struct SkillList: View {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(Array(matches.enumerated()), id: \.element.name) { index, skill in
                         HStack(spacing: 8) {
-                            Text("\(String(prefix))\(skill.name)").font(ChatFont.body).fontWeight(.medium)
+                            Text("\(prefix)\(skill.name)").font(ChatFont.body).fontWeight(.medium)
+                                .lineLimit(1).truncationMode(.middle).layoutPriority(1)
                             Text(skill.description).font(ChatFont.meta).foregroundStyle(.secondary).lineLimit(1)
                             Spacer(minLength: 0)
                         }
                         .padding(.horizontal, 6)
                         .padding(.vertical, 3)
+                        #if os(iOS)
+                        .frame(maxWidth: .infinity, minHeight: Racks.Space.hitTarget, alignment: .leading)
+                        #else
                         .frame(maxWidth: .infinity, alignment: .leading)
+                        #endif
                         .background(index == highlighted ? Color.accentColor.opacity(0.18) : .clear, in: RoundedRectangle(cornerRadius: 5))
                         .contentShape(Rectangle())
                         .onTapGesture { pick(skill) }
                         .chatControl("skill", "Insert this skill")
+                        .accessibilityElement(children: .combine)
+                        .accessibilityAddTraits(.isButton)
+                        .accessibilityIdentifier("command \(skill.name)")
                         .id(skill.name)
                     }
                 }
             }
             .frame(maxHeight: 150)
             .fixedSize(horizontal: false, vertical: true)
+            // A new set of matches starts at its best one, wherever the last was scrolled to.
+            .onChange(of: matches.map(\.name)) { _, names in
+                if let first = names.first { proxy.scrollTo(first, anchor: .top) }
+            }
             .onChange(of: highlighted) { _, now in
                 if matches.indices.contains(now) { proxy.scrollTo(matches[now].name) }
             }

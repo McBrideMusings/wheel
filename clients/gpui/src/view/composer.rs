@@ -190,8 +190,8 @@ impl Client {
 
     /// The commands `agent`'s composer offers (`composer::offered`).
     fn commands_for(&self, agent: &str, harness: &str) -> Vec<Command> {
-        let skills = self.agents.iter().find(|a| a.name == harness).map(|a| a.skills.as_slice()).unwrap_or_default();
-        composer::offered(harness, skills, self.transcripts.get(agent).and_then(|t| t.commands.as_deref()))
+        let skills: Vec<Command> = self.agents.iter().find(|a| a.name == harness).map(|a| a.skills.iter().map(|s| Command { name: s.name.clone(), description: s.description.clone() }).collect()).unwrap_or_default();
+        composer::offered(harness, &skills, self.transcripts.get(agent).and_then(|t| t.commands.as_deref()))
     }
 
     /// The list `agent`'s draft opens: its rows (empty while shut), the highlighted one, and the
