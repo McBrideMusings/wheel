@@ -37,6 +37,11 @@ final class PhoneTerminal: ObservableObject {
         self.term = term
         self.host = host
         view = TerminalViewState(controller: controller)
+        view.makePlatformView = { [weak view] in
+            let surface = PagingTerminalView(frame: .zero)
+            surface.mouseCaptured = { view?.isMouseCaptured == true }
+            return surface
+        }
         // The session's callbacks name the surface, so the model tells a page's surface from an embed's of one term.
         let back = SurfaceRef()
         session = InMemoryTerminalSession(
@@ -50,6 +55,24 @@ final class PhoneTerminal: ObservableObject {
         )
         view.configuration = TerminalSurfaceOptions(backend: .inMemory(session))
         back.surface = self
+    }
+}
+
+/// The surface as a page of the pane pager: it refuses its own sideways pans, so the pager takes the drag
+/// and changes pane, unless the program captures the mouse (it is sent the scroll) or text is selected (the
+/// drag extends it).
+private final class PagingTerminalView: TerminalView {
+    var mouseCaptured: () -> Bool = { false }
+
+    override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        // Also asked about the pager's pan when the touch is here, so only the surface's own are refused.
+        if gestureRecognizer.view === self, let pan = gestureRecognizer as? UIPanGestureRecognizer {
+            let way = pan.velocity(in: self)
+            // `copy` is offered exactly when there is a selection, by touch or by the engine.
+            if abs(way.x) > abs(way.y), !mouseCaptured(),
+               !canPerformAction(#selector(UIResponderStandardEditActions.copy(_:)), withSender: nil) { return false }
+        }
+        return super.gestureRecognizerShouldBegin(gestureRecognizer)
     }
 }
 
