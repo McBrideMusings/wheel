@@ -38,10 +38,10 @@ fn colour(named: Option<&str>, place: Place) -> u32 {
     match named {
         Some("primary") => TEXT,
         Some("secondary") => DIM,
-        Some("green") => 0x32d74b,
+        Some("green") => wheel_gpui_core::status::GREEN,
         Some("orange") => ORANGE,
-        Some("red") => 0xff453a,
-        Some("blue") => 0x0a84ff,
+        Some("red") => wheel_gpui_core::status::RED,
+        Some("blue") => wheel_gpui_core::status::BLUE,
         Some(hex) => hex.strip_prefix('#').filter(|h| h.len() == 6).and_then(|h| u32::from_str_radix(h, 16).ok()).unwrap_or(place.text),
         None => place.text,
     }

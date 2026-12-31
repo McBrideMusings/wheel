@@ -27,6 +27,8 @@ public struct SpaceInfo: Decodable, Sendable, Equatable, Identifiable {
     public var paneNames: [String: String]
     /// The directory each pane is in, by pane id. A pane saved without one has none.
     public var paneDirs: [String: String]
+    /// The program in each terminal pane's foreground, by pane id.
+    public var panePrograms: [String: String]
     /// Each mirror pane drawn as its source, by the mirror's id (`resolvingMirrors`). Empty as
     /// decoded: a mirror's source can sit in another space.
     public var mirrors: [String: MirrorShown] = [:]
@@ -34,7 +36,7 @@ public struct SpaceInfo: Decodable, Sendable, Equatable, Identifiable {
     public init(id: String, name: String, root: Node, focus: String,
                 status: PaneStatus? = nil, paneStatuses: [String: PaneStatus] = [:],
                 popped: [Node] = [], backgrounded: [Node] = [], paneNames: [String: String] = [:],
-                paneDirs: [String: String] = [:]) {
+                paneDirs: [String: String] = [:], panePrograms: [String: String] = [:]) {
         self.id = id
         self.name = name
         self.root = root
@@ -45,6 +47,7 @@ public struct SpaceInfo: Decodable, Sendable, Equatable, Identifiable {
         self.backgrounded = backgrounded
         self.paneNames = paneNames
         self.paneDirs = paneDirs
+        self.panePrograms = panePrograms
     }
 
     /// The directory pane `pane` is in; empty for a pane that has none.
@@ -72,6 +75,7 @@ public struct SpaceInfo: Decodable, Sendable, Equatable, Identifiable {
         paneStatuses = fields.statuses
         paneNames = fields.names
         paneDirs = fields.dirs
+        panePrograms = fields.programs
     }
 }
 
@@ -131,8 +135,10 @@ private struct LeafFields: Decodable {
     var statuses: [String: PaneStatus] = [:]
     var names: [String: String] = [:]
     var dirs: [String: String] = [:]
+    var programs: [String: String] = [:]
 
-    private enum K: String, CodingKey { case id, status, a, b, pane_name, pane_title, cwd }
+    private enum K: String, CodingKey { case id, status, a, b, pane_name, pane_title, cwd, program }
+    private struct Program: Decodable { let name: String }
 
     init() {}
 
@@ -145,6 +151,7 @@ private struct LeafFields: Decodable {
         let titled = (try? c.decodeIfPresent(String.self, forKey: .pane_title)) ?? nil
         if let name = named ?? titled { names[try c.decode(String.self, forKey: .id)] = name }
         if let dir = (try? c.decodeIfPresent(String.self, forKey: .cwd)) ?? nil { dirs[try c.decode(String.self, forKey: .id)] = dir }
+        if let program = (try? c.decodeIfPresent(Program.self, forKey: .program)) ?? nil { programs[try c.decode(String.self, forKey: .id)] = program.name }
         for side in [K.a, K.b] {
             if let tree = try c.decodeIfPresent(LeafFields.self, forKey: side) { merge(tree) }
         }
@@ -154,6 +161,7 @@ private struct LeafFields: Decodable {
         statuses.merge(other.statuses) { $1 }
         names.merge(other.names) { $1 }
         dirs.merge(other.dirs) { $1 }
+        programs.merge(other.programs) { $1 }
     }
 }
 

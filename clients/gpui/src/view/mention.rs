@@ -18,8 +18,6 @@ const ROW: f32 = 24.;
 /// What a row's dim line adds to its height.
 const DIM: f32 = 12.;
 const ROWS: usize = 7;
-/// The most panes ranked into the list.
-const MOST: usize = 50;
 const TILE: f32 = 14.;
 
 /// The room the list takes for `count` rows (the "No match" row for none), zero while shut.
@@ -66,7 +64,7 @@ impl Client {
         }
         let all = crate::directory::panes();
         let here = (self.endpoint.server(), self.space_id.as_deref().unwrap_or(""));
-        let rows: Vec<Candidate> = pane_mention::rank(query, &all, here).into_iter().take(MOST).map(|i| all[i].clone()).collect();
+        let rows: Vec<Candidate> = pane_mention::rank(query, &all, here).into_iter().take(pane_mention::MOST).map(|i| all[i].clone()).collect();
         let at = picker.highlighted(rows.len());
         Some((rows, at))
     }
@@ -76,7 +74,7 @@ impl Client {
     /// the key to the rest, so `@README` typed out and sent goes as typed.
     pub(super) fn mention_key(&mut self, agent: &str, e: &KeyDownEvent) -> bool {
         let k = &e.keystroke;
-        let Some((rows, at)) = self.mention_matches(agent).filter(|(rows, _)| !rows.is_empty()) else { return false };
+        let Some((rows, at)) = self.mention_matches(agent).filter(|(rows, _)| !rows.is_empty() || k.key == "escape") else { return false };
         let draft = self.drafts.get(&self.keys.of(agent)).cloned().unwrap_or_default();
         let picker = self.pickers.entry(self.keys.of(agent)).or_default();
         match k.key.as_str() {

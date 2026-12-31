@@ -121,6 +121,7 @@ struct AgentPane: View {
                 harness: harness,
                 skills: model.agents.first { $0.name == harness }?.skills ?? [],
                 commands: chat.commands,
+                mentions: ServerList.shared.mentions(on: model, pane: pane),
                 busy: chat.isBusy,
                 stop: { model.cancel(chat) },
                 takeBack: { chat.takeBack() },
