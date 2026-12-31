@@ -27,8 +27,8 @@ final class PageMotionUITests: XCTestCase {
         let list = app.descendants(matching: .any)["panes list"]
         XCTAssertTrue(list.waitForExistence(timeout: 5), "the panes list opens")
         pause()
-        app.pageBack.tap()
-        XCTAssertTrue(list.waitForNonExistence(timeout: 5), "back closes the panes list")
+        app.buttons["overview close"].tap()
+        XCTAssertTrue(list.waitForNonExistence(timeout: 5), "the lit button closes the panes list")
         pause()
 
         // The backgrounded panes are the last page.

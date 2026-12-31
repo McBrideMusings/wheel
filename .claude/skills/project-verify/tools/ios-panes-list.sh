@@ -15,7 +15,10 @@ use_fake_agent
 printf '[remote]\nlisten = "127.0.0.1:%s"\n' "$RPORT" >>"$INST/wheel.toml"
 start_daemon --state-file "$SCR/spaces.json"
 
-mkdir -p "$SCR/wheel" "$SCR/alpha"
+mkdir -p "$SCR/wheel" "$SCR/gamma" "$SCR/alpha/.wheel/plugins/probe"
+# alpha alone offers a plugin view, so its chip is on a page whose space is not the active one.
+cp "$REPO/daemon/plugins/sample/main.luau" "$SCR/alpha/.wheel/plugins/probe/"
+printf '[plugin]\nid = "probe"\nversion = "0.1.0"\nicon = "flask-conical"\n\n[[view]]\nid = "main"\ntitle = "Probe"\nicon = "testtube.2"\nscript = "main.luau"\n' >"$SCR/alpha/.wheel/plugins/probe/wheel-plugin.toml"
 S="$(w space new --dir "$SCR/wheel")"
 A="$(w space new --dir "$SCR/alpha")"
 first_pane() { w space ls | jq -r --arg s "$1" '[.spaces[] | select(.id==$s) | .root | .. | select(.node? == "pane")][0].id'; }
@@ -50,6 +53,7 @@ expect_phone() {
   for i in $(seq 1 20); do [ "$(phone_pane)" = "$2" ] && break; sleep 0.25; done
   eq "$1" "$(phone_pane)" "$2"
 }
+panes_in() { w space ls | jq -r --arg s "$1" '[.spaces[] | select(.id==$s) | .. | select(.node? == "pane")] | length'; }
 transcript_has() { w agent read "$1" 2>/dev/null | grep -q -- "$2"; }
 
 ios_ui_start PanesListUITests/testPanesList "WHEEL_AGENTS=$N1,$N2,$N3,$N4,$N5"
@@ -67,7 +71,7 @@ if step list; then
   eq "the replied tile's last message is two lines" "$(lines_seen replied)" 2
   check "phone.log has the panes button's tap" plog "page header: panes"
   check "phone.log has the list opening on three panes" plog "panes list open: 3 panes"
-  check "phone.log lists the panes, then the agents, needs you first" plog "panes list: panes .$P1, $P2, $P3., agents $N4=Needs you(bg), $N2=Working"
+  check "phone.log lists the panes, then the agents, needs you first" plog "panes list: wheel: panes .$P1, $P2, $P3., agents $N4=Needs you(bg), $N2=Working"
   check "phone.log has the backgrounded toggle" plog "panes list: show 1 backgrounded"
   ack list
 fi
@@ -96,15 +100,33 @@ if step open-popped; then
   check "phone.log has the row tap" plog "panes list: open $P3"
   ack open-popped
 fi
+if step view-across; then
+  check "phone.log has alpha's view shown" plog "view view:$A/probe/main shown"
+  ack view-across
+fi
+if step last-focused; then
+  eq "closing back onto wheel shows its space" "$(w client ls --json | jq -r '.[].windows[] | select(.window=="phone") | .space')" "$S"
+  expect_phone "closing back onto wheel shows its last focused pane $P3" "$P3"
+  ack last-focused
+fi
 if step open-tile; then
   expect_phone "$N1's tile shows $P1" "$P1"
   check "phone.log has the tile tap" plog "panes list: open $N1 in $S/$P1"
   ack open-tile
 fi
 if step closed; then
-  check "phone.log has the list's back closing it" plog "panes list: back"
+  check "phone.log has the lit button closing it" plog "overview: close on wheel"
   check "phone.log has the list closed" plog "panes list closed: 3 panes"
   ack closed
+fi
+if step swiped; then
+  eq "closing after a swipe shows space alpha" "$(w client ls --json | jq -r '.[].windows[] | select(.window=="phone") | .space')" "$A"
+  check "phone.log has the close on alpha" plog "overview: close on alpha"
+  ack swiped
+fi
+if step row-across; then
+  eq "a row in another space shows it" "$(w client ls --json | jq -r '.[].windows[] | select(.window=="phone") | .space')" "$S"
+  ack row-across
 fi
 if step open-alpha; then
   expect_phone "alpha's tile shows $P5" "$P5"
@@ -121,7 +143,20 @@ if step all-idle; then
 fi
 if step empty; then
   ok "the list with no agents says so"
+  PANES_BEFORE="$(panes_in "$S")"
   ack empty
+fi
+if step new-across; then
+  for _ in $(seq 1 40); do [ "$(panes_in "$S")" -gt "$PANES_BEFORE" ] && break; sleep 0.25; done
+  eq "the + on wheel's page made one pane in wheel" "$(panes_in "$S")" "$((PANES_BEFORE + 1))"
+  eq "the phone shows space wheel" "$(w client ls --json | jq -r '.[].windows[] | select(.window=="phone") | .space')" "$S"
+  G="$(w space new --dir "$SCR/gamma")"
+  ack new-across
+fi
+if step close-gamma; then
+  w space close "$G" >/dev/null
+  eq "space gamma is closed" "$(w space ls | jq -r --arg g "$G" '[.spaces[] | select(.id==$g)] | length')" 0
+  ack close-gamma
 fi
 ios_ui_finish panes
 finish

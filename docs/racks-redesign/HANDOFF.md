@@ -14,7 +14,7 @@ Targets: the Wheel iOS app (SwiftUI) and the macOS app (sections 7–8). The pho
 ```
 Home (hosts → spaces → sessions)
  ├─ tap a session row ──────────► Pane (inside its space)
- │                                 └─ panes button lists that space's panes and agents
+ │                                 └─ panes button: the session's spaces, swiped, with their panes and agents
  ├─ eye button ─────────────────► Agents view (needs you / working / done)
  ├─ orchestrator button ────────► Orchestrator (its own chat + panes it shows you)
  ├─ search / ≡ pill ────────────► Search / command palette
@@ -121,11 +121,11 @@ Row cards 26 · composer 26 · permission card 24 · sheets 34 (top) · preview 
 
 ## 4. Components
 
-### 4.1 Panes button and list
+### 4.1 Panes button and overview
 
 - **Button:** in the header's pill. The shown pane's tile in front and one sliver behind it per other pane of the space, three at most. An orange dot = another pane needs you.
-- **List:** takes the page's place. PANES: each pane's icon, name and detail line, a check on the shown one, an orange dot on a waiting one. AGENTS: the space's agents, most in need first, with the backgrounded ones behind "Show <n> backgrounded".
-- **List header:** back · "Panes" over the space name · round **+**, a menu that makes an agent, terminal, browser or empty pane beside the shown one.
+- **Overview:** takes the page's place: one page per space of the session, swiped sideways, with a dot per space at the foot (orange = it needs you). A page: PANES, each pane's icon, name and detail line, a check on the shown one, an orange dot on a waiting one; AGENTS, the space's agents, most in need first, with the backgrounded ones behind "Show <n> backgrounded".
+- **Overview header:** the space name over `session · machine` · a pill with a round **+** (a menu that makes an agent, terminal, browser or empty pane in the space on screen) and the lit panes button, which closes the overview onto that space. No back button.
 
 ### 4.2 Header
 

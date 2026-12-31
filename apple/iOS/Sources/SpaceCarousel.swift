@@ -11,7 +11,7 @@ struct SpaceCarousel: View {
     @State private var page: String?
     /// The backgrounded pane the last page shows in place; none shows the list.
     @State private var openTray: String?
-    /// The panes list, in place of the page: the space's panes, then its agents. A page header's panes button opens it.
+    /// The overview, in place of the page. A page header's panes button opens it.
     @State private var panesOpen = false
     /// How far right a swipe from the first page has the space; home draws it there.
     @Binding var homeDrag: CGFloat
@@ -20,6 +20,8 @@ struct SpaceCarousel: View {
     @State private var emptyDrag: Bool?
     /// The plugin view drawn over the whole window (ADR-0064), by address; none shows the space.
     @State private var viewShown: String?
+    /// The space `viewShown` was opened from: the overview offers the views of a space that is not the active one.
+    @State private var viewSpace: String?
     /// The gear's Settings while it is open, a new sheet each time, so its opening page is its own.
     @State private var settingsShown: SettingsOpening?
     /// The on-screen keyboard is up over a web page's field.
@@ -29,8 +31,8 @@ struct SpaceCarousel: View {
     /// The pane on screen, set once a page change has closed the last page's keyboard: its picker may take it.
     @State private var keysPane: String?
 
-    /// The plugin views the open space offers.
-    private var spaceViews: [ViewInfo] { model.activeSpace.flatMap { model.views[$0.id] } ?? [] }
+    /// The plugin views of the space the shown view was opened from.
+    private var spaceViews: [ViewInfo] { viewSpace.flatMap { model.views[$0] } ?? [] }
 
     var body: some View {
         GeometryReader { geo in
@@ -111,7 +113,7 @@ struct SpaceCarousel: View {
         .overlay {
             ZStack {
                 if panesOpen {
-                    panesList
+                    overview
                         .modifier(notices(keptTop: 0, hasPanes: !pages.panes.isEmpty || !pages.tray.isEmpty))
                         .background(Racks.Tone.bgPane.color.ignoresSafeArea())
                         .pageTransition(.trailing)
@@ -121,8 +123,8 @@ struct SpaceCarousel: View {
         }
         .overlay {
             ZStack {
-                if let view = spaceViews.first(where: { $0.address == viewShown }), let space = model.activeSpace {
-                    ViewWindow(model: model, space: space.id, views: spaceViews, shown: view,
+                if let view = spaceViews.first(where: { $0.address == viewShown }), let space = viewSpace {
+                    ViewWindow(model: model, space: space, views: spaceViews, shown: view,
                                open: { viewShown = $0.address }, close: { viewShown = nil })
                         .background(Racks.Tone.bgPane.color.ignoresSafeArea())
                         .pageTransition(.bottom)
@@ -137,7 +139,7 @@ struct SpaceCarousel: View {
             // Read at each drag: the page and the open tray pane as they are then.
             homeSwipe.atFirstPage = { self.pages.index(of: page) == 0 && !(page == Pages.trayID && openTray != nil) }
         }
-        .onChange(of: model.activeSpace?.id) { _, _ in panesOpen = false }
+        .onChange(of: model.activeSpace?.id) { _, _ in (panesOpen, viewShown) = (false, nil) }
         .onChange(of: model.activeSpace?.focus, initial: true) { _, focus in follow(focus) }
         .onChange(of: model.activeSpace?.id) { _, _ in follow(model.activeSpace?.focus) }
         .onChange(of: page, initial: true) { _, new in model.show(pane: new == Pages.trayID ? openTray : new) }
@@ -172,25 +174,17 @@ struct SpaceCarousel: View {
         }
     }
 
-    /// The space's panes, then its agents, over the page.
-    private var panesList: some View {
-        let pages = self.pages
-        let panes = pages.panes
-        return VStack(spacing: 0) {
-            PageHeader(title: "Panes", subtitle: model.activeSpace?.name ?? "", kind: nil, back: {
-                Log.info("panes list: back")
-                panesOpen = false
-            }) {
-                newPaneMenu
-            }
-            ViewStrip(views: spaceViews, shown: nil) { viewShown = $0.address }
-            PanesList(model: model, panes: panes, shown: shownPane(pages: pages)) { id in
-                Log.info("panes list: open \(id)")
-                panesOpen = false
-                if let space = model.activeSpace { model.focus(space: space.id, pane: id) }
-            } done: {
-                panesOpen = false
-            }
+    /// The session's spaces and their panes, over the page.
+    private var overview: some View {
+        Overview(model: model, shown: shownPane(pages: pages)) { view, space in
+            viewSpace = space
+            viewShown = view.address
+        } newPane: { beside, kind in
+            model.newPane(beside: beside, kind)
+            panesOpen = false
+        } close: { space in
+            if let space, space != model.activeSpace?.id { model.select(space: space) }
+            panesOpen = false
         }
     }
 
@@ -275,29 +269,6 @@ struct SpaceCarousel: View {
                 }
             }
         }
-    }
-
-    /// The panes list's round +: a pane of the chosen kind beside the shown one.
-    private var newPaneMenu: some View {
-        Menu {
-            ForEach(AgentInfo.pickable(model.agents), id: \.name) { agent in
-                Button { newPane(.agent(agent.name)) } label: { PaneTile.agent(agent.name).label(agent.name.capitalized) }
-            }
-            Button { newPane(.terminal) } label: { PaneTile.terminal.label("Terminal") }
-                .accessibilityIdentifier("new pane terminal")
-            Button { newPane(.browser) } label: { PaneTile.browser.label("Browser") }
-                .accessibilityIdentifier("new pane browser")
-            Button { newPane(.empty) } label: { PaneTile(.empty).label("Empty") }
-                .accessibilityIdentifier("new pane empty")
-        } label: {
-            Image(systemName: "plus").font(.system(size: Racks.Chat.moreIcon, weight: .semibold))
-                .foregroundStyle(Racks.Tone.textPrimary.color)
-                .frame(width: Racks.Chat.headerControl, height: Racks.Chat.headerControl)
-                .racksControl(Circle())
-        }
-        .disabled(!model.isConnected)
-        .accessibilityLabel("New pane")
-        .accessibilityIdentifier("new pane")
     }
 
     /// The panes button for the page showing `pane`: its tile in front, a sliver behind it per other pane.
@@ -409,14 +380,6 @@ struct SpaceCarousel: View {
     }
 
     private func go(_ id: String) { withAnimation { page = id } }
-
-    /// The pane a new pane from the panes list goes beside: the one on screen, else the space's focus.
-    private var besidePane: String? { shownPane(pages: pages) ?? model.activeSpace?.focus }
-
-    private func newPane(_ kind: PhoneModel.NewPane) {
-        guard let beside = besidePane else { return }
-        model.newPane(beside: beside, kind)
-    }
 
     /// Checks drive the app through launch environment: `WHEEL_START_PAGE=<n>` focuses the n-th
     /// pane (1-based; `tray` for the last page, with `WHEEL_TRAY_OPEN=<pane>` opening that backgrounded pane in it) as a swipe would, `WHEEL_MENU=<item>,…` runs pane-menu items on the current page (`PaneMenuDrive.drive`), `WHEEL_SETTINGS=1` opens the phone's Settings (`speech` on Speech and voice), `WHEEL_SET=<global|project>:<key>=<value>` writes a setting as a field's Return does (a blank value clears it), `WHEEL_NEW_SPACE=<1|search:<text>|browse:<path>|create:<path>>` drives the folder sheet (`FolderSheet.drive`) and `WHEEL_START_ORIENTATION=landscape` rotates (`WHEEL_START_SPACE` is home's); `WHEEL_TYPE`, `WHEEL_SEND` and `WHEEL_ANSWER` are below.
@@ -733,7 +696,7 @@ struct ServerBehindNotice: View {
 }
 
 /// The row of a space's plugin views: one chip each, the icon and title; the shown one is filled.
-private struct ViewStrip: View {
+struct ViewStrip: View {
     let views: [ViewInfo]
     let shown: String?
     let open: (ViewInfo) -> Void

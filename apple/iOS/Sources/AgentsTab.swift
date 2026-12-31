@@ -4,7 +4,7 @@ import WheelKit
 import WheelUI
 
 /// Which agents a list shows: the shown space's, or every space's in every session.
-enum AgentScope: Equatable { case thisSpace, all }
+enum AgentScope: Equatable { case space(String), all }
 
 /// One agent, as a tile draws it: an agent pane, or a terminal pane running an agent the daemon has seen.
 struct AgentRow: Identifiable {
@@ -24,10 +24,10 @@ struct AgentRow: Identifiable {
 
 extension PhoneModel {
     /// Every agent in every space of every session, most in need first: a waiting request, then
-    /// stopped, working, done, idle; layout order within a rank. `scope` narrows it to the shown
+    /// stopped, working, done, idle; layout order within a rank. `scope` narrows it to one
     /// space. Each agent's status comes from its space, its oldest waiting request from `perms`.
     func agentRows(scope: AgentScope) -> [AgentRow] {
-        let listed = scope == .all ? spaces : spaces.filter { $0.id == active }
+        let listed = if case let .space(id) = scope { spaces.filter { $0.id == id } } else { spaces }
         let rows = listed.flatMap { space in
             space.ownedPanes.compactMap { pane -> AgentRow? in
                 let agent: String, harness: String

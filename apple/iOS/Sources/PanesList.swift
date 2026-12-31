@@ -2,13 +2,13 @@ import SwiftUI
 import WheelKit
 import WheelUI
 
-/// The panes button's list, in place of the page: PANES, the shown space's pages in order, each with its symbol, name and
+/// One space's page of the overview: PANES, its pages in order, each with its symbol, name and
 /// detail, a check on the one shown and an orange dot on a waiting one; then AGENTS, the space's agents most in need
 /// first, with the backgrounded ones behind "Show <n> backgrounded". A row or tile opens its pane and closes the list.
 struct PanesList: View {
     let model: PhoneModel
-    let panes: [(id: String, kind: PaneKind)]
-    /// The pane on screen under the list.
+    let space: SpaceInfo
+    /// The pane on screen under the overview, when this is its space.
     let shown: String?
     /// Opens a pane from a row.
     let open: (String) -> Void
@@ -16,8 +16,13 @@ struct PanesList: View {
     let done: () -> Void
     @State private var showBackgrounded = false
 
+    /// The grid's panes in reading order, then each popped window's.
+    private var panes: [(id: String, kind: PaneKind)] {
+        space.root.readingOrder + space.popped.flatMap(\.readingOrder)
+    }
+
     var body: some View {
-        let rows = model.agentRows(scope: .thisSpace)
+        let rows = model.agentRows(scope: .space(space.id))
         let hidden = rows.filter(\.backgrounded).count
         let listed = showBackgrounded ? rows : rows.filter { !$0.backgrounded }
         ScrollView {
@@ -53,9 +58,8 @@ struct PanesList: View {
             .padding(.horizontal, 16).padding(.bottom, 16)
         }
         .background(Color(.systemBackground))
-        .accessibilityIdentifier("panes list")
         .onAppear {
-            Log.info("panes list: panes [\(panes.map(\.id).joined(separator: ", "))], agents \(rows.map { "\($0.agent)=\($0.rank.title)\($0.backgrounded ? "(bg)" : "")" }.joined(separator: ", "))")
+            Log.info("panes list: \(space.name): panes [\(panes.map(\.id).joined(separator: ", "))], agents \(rows.map { "\($0.agent)=\($0.rank.title)\($0.backgrounded ? "(bg)" : "")" }.joined(separator: ", "))")
         }
     }
 
@@ -68,7 +72,7 @@ struct PanesList: View {
     private func row(_ pane: (id: String, kind: PaneKind)) -> some View {
         let status = model.paneStatus(pane.id)
         let waiting = if case .needsYou = status { true } else { false }
-        let name = model.activeSpace.map { model.pageName(pane.id, in: $0) } ?? pane.id
+        let name = model.pageName(pane.id, in: space)
         let sounds = model.sounds(pane.id)
         return Button { open(pane.id) } label: {
             HStack(spacing: 12) {
