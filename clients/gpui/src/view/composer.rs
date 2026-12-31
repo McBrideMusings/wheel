@@ -993,12 +993,12 @@ pub(super) fn plus_button(agent: &str, open: bool, at: usize, items: &[PlusActio
 
 /// The microphone before the round button: it starts dictating into `agent`'s draft and, while
 /// that records, stops and transcribes. Dimmed while the model downloads or the recording is
-/// transcribed. `icon` is the SF Symbol drawn for the state.
-pub(super) fn mic_button(agent: &str, d: &crate::dictation::Dictation, icon: Option<gpui::AnyElement>, controls: &Rc<crate::view::scoped::Scoped<Control>>, cx: &mut Context<Client>) -> gpui::Stateful<gpui::Div> {
+/// transcribed, and while voice mode (`voicing`) has the microphone. `icon` is the SF Symbol drawn for the state.
+pub(super) fn mic_button(agent: &str, d: &crate::dictation::Dictation, voicing: bool, icon: Option<gpui::AnyElement>, controls: &Rc<crate::view::scoped::Scoped<Control>>, cx: &mut Context<Client>) -> gpui::Stateful<gpui::Div> {
     let recording = d.recording_for(agent);
-    let busy = d.busy_for(agent);
+    let busy = d.busy_for(agent) || (voicing && !recording);
     let a = agent.to_owned();
-    let tip = if recording { "Stop dictating and put the text in the message" } else { "Dictate: speak, then press again" };
+    let tip = if recording { "Stop dictating and put the text in the message" } else if voicing { "Dictate: end voice mode first" } else { "Dictate: speak, then press again" };
     div().id(gpui::ElementId::Name(format!("dictate-{agent}").into())).tooltip(crate::tooltip::tip(tip))
         .relative().flex_none().w(px(ROW_BUTTON)).h(px(ROW_BUTTON)).flex().items_center().justify_center().rounded_full().bg(rgb(if recording { crate::racks::STOPPED } else { crate::racks::SURFACE_RAISED }))
         .when(!busy, |d| d.cursor_pointer().on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {

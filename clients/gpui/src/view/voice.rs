@@ -27,11 +27,20 @@ pub(super) struct SpeechState {
     pub manage: crate::speech_settings::Manage,
 }
 
+/// What a change of speech draws again in one window.
+#[derive(PartialEq)]
+pub enum SpeechDraw {
+    Nothing,
+    /// Only the recording in this agent's composer moved.
+    Composer(String),
+    All,
+}
+
 impl Client {
     /// Speech changed: text dictated in this window goes into its draft, a turn said to this
     /// window's session goes to the agent on its own, and a session whose voice moved elsewhere ends.
-    /// Returns whether this window draws anything that changed.
-    pub fn on_speech(&mut self, dictation: &Dictation, voice: &Voice, manage: &crate::speech_settings::Manage) -> bool {
+    /// Returns what this window draws again.
+    pub fn on_speech(&mut self, dictation: &Dictation, voice: &Voice, manage: &crate::speech_settings::Manage) -> SpeechDraw {
         let window = self.window_id().to_owned();
         if let Some(heard) = &dictation.heard
             && self.speech.dictation.heard.as_ref().map(|h| h.id) != Some(heard.id)
@@ -54,6 +63,10 @@ impl Client {
         // A recording's level is drawn only in the window that records.
         let waveform_moved = self.speech.dictation != *dictation && dictation.window.as_deref() == Some(self.dictation_key().as_str());
         let level_only = !waveform_moved && self.speech.dictation.same_but_level(dictation) && self.speech.voice.same_but_level(voice) && self.speech.manage == *manage;
+        // The recording's words and level show in its own composer alone; a terminal's are not in one.
+        let composer = dictation.owner.clone().filter(|o| !o.starts_with("term:")).filter(|_| {
+            waveform_moved && self.voice.is_none() && self.speech.dictation.same_but_live(dictation) && self.speech.voice.same_but_level(voice) && self.speech.manage == *manage
+        });
         self.speech = SpeechState { dictation: dictation.clone(), voice: voice.clone(), manage: manage.clone() };
         if let Some(s) = self.voice.as_mut() {
             if s.moved_away(&window, voice) {
@@ -62,7 +75,7 @@ impl Client {
                 self.release_voice_lease(&s);
                 self.unsent_to_draft(&s.agent);
                 self.log(format!("voice: moved away from {}", s.agent));
-                return true;
+                return SpeechDraw::All;
             }
             let show = s.take_show(&window, voice).then(|| s.pane.clone());
             let cut = s.take_cut(&window, voice);
@@ -84,7 +97,11 @@ impl Client {
                 self.reveal_pane(&pane);
             }
         }
-        !level_only || self.voice.is_some()
+        match composer {
+            Some(agent) => SpeechDraw::Composer(agent),
+            None if !level_only || self.voice.is_some() => SpeechDraw::All,
+            None => SpeechDraw::Nothing,
+        }
     }
 
     pub fn draft(&self, agent: &str) -> String {
@@ -209,7 +226,7 @@ impl Client {
     /// The round button with an empty draft, or Move Voice to This Pane: voice mode talks to
     /// `agent` in `pane`, ending it wherever this window had it.
     pub(super) fn open_voice(&mut self, agent: &str, pane: &str) {
-        if self.voice.as_ref().is_some_and(|s| s.agent == agent) {
+        if self.speech.dictation.holds_mic() || self.voice.as_ref().is_some_and(|s| s.agent == agent) {
             return;
         }
         self.close_voice();

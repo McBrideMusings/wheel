@@ -344,9 +344,8 @@ fn new_client(
         if let Some(speech) = &speech {
             cx.observe(speech, |client: &mut view::Client, speech, cx| {
                 let s = speech.read(cx);
-                if client.on_speech(&s.dictation, &s.voice, &s.manage) {
-                    cx.notify();
-                }
+                let draw = client.on_speech(&s.dictation, &s.voice, &s.manage);
+                client.redraw_speech(draw, cx);
             })
             .detach();
         }

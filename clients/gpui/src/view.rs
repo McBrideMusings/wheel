@@ -66,6 +66,7 @@ mod picker;
 mod shortcuts;
 mod procs;
 mod voice;
+pub(crate) use voice::SpeechDraw;
 mod restart;
 mod running;
 mod status_line;
@@ -3338,15 +3339,16 @@ impl Client {
         // Hidden while a request waits (HANDOFF.md §4.6): the card's buttons answer, and ⌘. still stops.
         let stop = agent.filter(|_| !asking).map(|a| {
             // Nothing is sent and voice mode is not opened while words are still being heard.
-            let state = if self.dictating(a).is_some() { crate::composer::right_button(busy, false, false) } else { crate::composer::right_button(busy, self.holds_message(a), self.voice_offered()) };
+            let state = if self.dictating(a).is_some() { crate::composer::right_button(busy, false, false) } else { crate::composer::right_button(busy, self.holds_message(a), self.voice_offered() && !self.speech.dictation.holds_mic()) };
             let (symbol, color) = composer::right_symbol(state);
             let button = composer::right_button(a, &p.leaf.id, state, title::symbol(&self.symbols, symbol, 11., color), &self.controls, cx);
             self.guarded(&format!("round-{a}"), button)
         });
         let mic = agent.map(|a| {
             let (symbol, color) = composer::mic_symbol(&self.speech.dictation, a);
+            let voicing = self.speech.voice.owner.is_some();
             let size = if self.speech.dictation.recording_for(a) { 11. } else { 15. };
-            let button = composer::mic_button(a, &self.speech.dictation, title::symbol(&self.symbols, symbol, size, color), &self.controls, cx);
+            let button = composer::mic_button(a, &self.speech.dictation, voicing, title::symbol(&self.symbols, symbol, size, color), &self.controls, cx);
             self.guarded(&format!("mic-{a}"), button)
         });
         // As tall as the row's buttons.

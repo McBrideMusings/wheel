@@ -128,6 +128,11 @@ impl Dictation {
         }
     }
 
+    /// Whether the microphone is open for dictation, which voice mode waits out.
+    pub fn holds_mic(&self) -> bool {
+        self.phase == Phase::Recording
+    }
+
     /// The chord was let go: transcribe what `owner` recorded, if it is the one recording.
     pub fn stop(&mut self, owner: &str, window: &str) -> Vec<Effect> {
         if !self.recording_for(owner) {
@@ -214,6 +219,13 @@ impl Dictation {
         let mut other = other.clone();
         other.live.levels.clone_from(&self.live.levels);
         other.live.seconds = self.live.seconds;
+        *self == other
+    }
+
+    /// Whether `other` differs from this only in the recording itself: its words, level and length.
+    pub fn same_but_live(&self, other: &Dictation) -> bool {
+        let mut other = other.clone();
+        other.live.clone_from(&self.live);
         *self == other
     }
 

@@ -25,6 +25,7 @@ Wheel; `--live` only reads the running one. Each records with the app's `POST /m
 | long chat | `bash .claude/skills/project-verify/tools/perf-longchat.sh` | anything under `clients/gpui` that changes how the transcript lays out, wraps or caches rows; a change to how a window resizes |
 | hidden turns | `bash .claude/skills/project-verify/tools/perf-hidden-turns.sh` | anything that animates or ticks in `clients/gpui`; a change to how a hidden space is hidden |
 | idle panes | `bash .claude/skills/project-verify/tools/perf-idle-panes.sh` | anything under `clients/gpui` that notifies the `Client` or changes what an agent chat shows |
+| dictation | `bash .claude/skills/project-verify/tools/perf-dictation.sh` (needs the downloaded speech models) | anything under `clients/gpui/src/speech` or that draws while dictation records |
 | terminal print | `bash .claude/skills/project-verify/tools/perf-terminal-output.sh` | anything that notifies the `Client` from a stream or a timer; how a terminal's output redraws the window |
 | layout | `bash .claude/skills/project-verify/tools/grid-motion.sh` | anything under `clients/gpui`; a change to spaces or terminals |
 | build | `bash .claude/skills/project-verify/tools/perf-build.sh` | a test that runs cargo, a change to `Cargo.toml`, `.cargo/config.toml` or a build script |
@@ -153,6 +154,18 @@ its conversation (`conversations`).
 | draws of each chat beside the one typed into, 80 keys | 5 | 3 | 78 |
 | draws of each chat beside the one that replies, six replies | 48 | 40 of 104 frames | 104 |
 | chats a carded agent's reply, name or request, or a chat setting, fails to draw | 0 | 0 | |
+
+## dictation
+
+`perf-dictation.sh`: three agent panes of 20 replies side by side, dictation recording into the first one's
+composer with a `say` clip for the microphone, read for 8 s. The level arrives about ten times a second; it and the
+words draw only the foot of the chat that records (`Client::redraw_speech`).
+
+| Measure | Limit | Now | Broken (every level notifies the `Client`) |
+| --- | --- | --- | --- |
+| frames in 8 s | at least 40 | 83 | 83 |
+| draws of each chat beside the recording one | 5 | 0 | 83 |
+| main-thread CPU, 8 s | 1200 ms | 187 ms | 387 ms |
 
 ## layout
 

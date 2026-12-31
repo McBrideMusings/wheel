@@ -158,6 +158,15 @@ public struct Composer: View {
         #endif
     }
 
+    /// Whether dictation, in any composer, has the microphone: voice mode waits it out.
+    private var micHeld: Bool {
+        #if os(iOS)
+        Dictation.shared.holdsMic
+        #else
+        false
+        #endif
+    }
+
     /// Whether this composer's words are still being heard: nothing is sent until they are its draft's.
     private var dictating: Bool {
         #if os(iOS)
@@ -351,7 +360,7 @@ public struct Composer: View {
                 }
                 actionButton
                     // Neither Send nor voice mode can be used until dictation ends.
-                    .opacity(dictating && roundButton != .stop ? 0.4 : 1)
+                    .opacity((dictating && roundButton != .stop) || (roundButton == .voice && micHeld) ? 0.4 : 1)
             }
         }
         .padding(.top, collapsed ? Racks.Chat.composerInset : Racks.Chat.composerTop)
@@ -439,7 +448,7 @@ public struct Composer: View {
         case .voice:
             Button { voice?() } label: { Image(systemName: "waveform").composerRound() }
                 .buttonStyle(.chat("composer", "Voice mode"))
-                .disabled(!enabled || dictating)
+                .disabled(!enabled || micHeld)
                 .accessibilityLabel("Voice mode")
                 .accessibilityIdentifier("voice mode")
         case nil:
@@ -851,14 +860,16 @@ private struct DictateButton: View {
         let mine = d.owner == owner
         let recording = mine && d.phase == .recording
         let busy = mine && (d.phase == .transcribing || { if case .downloading = d.phase { true } else { false } }())
+        let voicing = !recording && Voice.shared.owner != nil
         Button { d.toggle(for: owner) } label: {
             Image(systemName: recording ? "stop.fill" : "mic")
                 .composerRound(fill: recording ? .stopped : .surfaceRaised)
         }
         .buttonStyle(.chat("composer", recording ? "Stop dictating" : "Dictate"))
         .accessibilityLabel(recording ? "Stop dictating" : "Dictate")
-        .opacity(busy ? 0.4 : 1)
-        .disabled(busy)
+        .opacity(busy || voicing ? 0.4 : 1)
+        .disabled(busy || voicing)
+        .accessibilityHint(voicing ? "End voice mode first" : "")
         .accessibilityIdentifier("dictate")
     }
 }

@@ -195,6 +195,16 @@ impl Speech {
     fn command(&mut self, cmd: Cmd) -> bool {
         let root = speech_models::root();
         let stt = self.manage.chosen;
+        // Dictation and voice mode never hold the microphone together: the second to ask is refused.
+        let refused = match &cmd {
+            Cmd::DictationToggle { .. } | Cmd::DictationStart { .. } => self.voice.owner.is_some() && !self.dictation.holds_mic(),
+            Cmd::VoiceStart(_) => self.dictation.holds_mic(),
+            _ => false,
+        };
+        if refused {
+            log("speech: refused, the microphone is in use".into());
+            return false;
+        }
         match cmd {
             Cmd::DictationToggle { agent, window } => {
                 let missing = dictation_missing(&agent, stt, &root);

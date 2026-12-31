@@ -87,7 +87,12 @@ public final class Dictation {
 
     /// The composer's microphone for conversation `owner`: start recording, or stop and transcribe
     /// when `owner` is the one recording. With no model on the device it asks first.
+    /// Whether the microphone is open for dictation, which voice mode waits out.
+    public var holdsMic: Bool { phase == .recording }
+
     public func toggle(for owner: String) {
+        // Voice mode has the microphone: the two never hold it together.
+        guard holdsMic || Voice.shared.owner == nil else { return }
         switch phase {
         case .recording where self.owner == owner:
             finish()

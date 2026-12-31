@@ -50,6 +50,17 @@ impl Client {
             None => cx.notify(),
         }
     }
+    /// Draw what a change of speech moved in this window.
+    pub(crate) fn redraw_speech(&mut self, draw: super::SpeechDraw, cx: &mut Context<Self>) {
+        match draw {
+            super::SpeechDraw::Nothing => {}
+            super::SpeechDraw::Composer(agent) => {
+                let key = self.keys.of(&agent);
+                self.redraw_composer(&key, false, cx);
+            }
+            super::SpeechDraw::All => cx.notify(),
+        }
+    }
     /// Draw the window's next frame and the sidebar's tiles, every chat and page as it was.
     pub(crate) fn redraw_tiles(&self, cx: &mut Context<Self>) {
         self.redraw(cx);

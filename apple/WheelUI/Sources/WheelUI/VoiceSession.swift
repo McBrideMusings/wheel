@@ -109,7 +109,7 @@ public final class VoiceSession {
 
     /// The button on the composer: claim the lease, then listen. `streamed`: the server sends `voice_said`.
     public func open(agent: String, title: String, subtitle: String, heard: Int, streamed: Bool, key: String = "voice") {
-        guard stage == .off, transport != nil else { return }
+        guard stage == .off, transport != nil, !Dictation.shared.holdsMic else { return }
         stage = .claiming
         leaseKey = key
         layout = .layer
@@ -135,6 +135,8 @@ public final class VoiceSession {
             return
         }
         guard stage == .claiming else { return }
+        // Dictation started while the claim was out: give the lease back.
+        guard !Dictation.shared.holdsMic else { return finish(notice: "Dictation has the microphone.", releasing: true) }
         mine = owner
         stage = .on
         transport?.name(agent)

@@ -3717,6 +3717,12 @@ async fn voice_mode(run: Run, agent_pane: String, agent_name: String, cx: &mut A
     ensure!(!drawn("composer", cx)? && !drawn("draft", cx)?, "the voiced pane still draws its composer beside the pill");
     draw(window, Some(output.join("voice-asking.png")), cx)?;
 
+    // Voice mode has the microphone, so a dictation asked for meanwhile is refused.
+    wheel_gpui::speech::send(wheel_gpui::speech::Cmd::DictationToggle { agent: agent_name.clone(), window: "check".into() });
+    pump(&mut connection, 300, &mut layouts, window, cx).await?;
+    let dictation = window.update(cx, |c, _, _| c.state_json()["dictation"].clone())?;
+    ensure!(dictation["phase"] == "idle", "dictation started while voice mode was open: {dictation}");
+
     // Another agent pane beside it draws no composer while voice talks to this one.
     let mut run = Run { connection, layouts, window, native, markers, output };
     zoom_pane(&mut run, &agent_pane, false, cx).await?;

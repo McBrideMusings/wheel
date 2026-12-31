@@ -40,6 +40,13 @@ import Testing
         return (session, engine, wire)
     }
 
+    @Test func voiceModeStaysShutWhileDictationRecords() {
+        Dictation.shared.demoRecording(for: "p1")
+        defer { Dictation.shared.cancel() }
+        let (session, engine, wire) = opened()
+        #expect(session.stage == .off && wire.log.isEmpty && engine.log.isEmpty)
+    }
+
     @Test func theClaimComesFirstThenTheAgentIsNamedAndTheMicrophoneStarts() {
         let (session, engine, wire) = opened()
         #expect(session.stage == .claiming && wire.log == ["claim"] && engine.log.isEmpty)
