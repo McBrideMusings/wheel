@@ -291,6 +291,8 @@ impl Phone {
             });
         });
         let parts = wheel_views::composer::ComposerBox {
+            draft_overlay: None,
+            middle: None,
             id: key.to_owned(),
             fit,
             hands: Hands::Touch,

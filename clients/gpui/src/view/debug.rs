@@ -1397,6 +1397,7 @@ impl Client {
             "session": self.voice.as_ref().map(|s| json!({"agent": s.agent, "pane": s.pane, "place": self.voice_place().map(|(_, p)| if p == crate::voice::Place::Floating { "floating" } else { "docked" }), "holder": s.holder, "sent": s.sent})), "last_user": last_user});
         out["dictation"] = json!({"phase": d.phase.name(), "owner": d.owner, "window": d.window, "problem": d.problem, "problem_owner": d.problem_owner,
             "heard": d.heard.as_ref().map(|h| json!({"owner": h.owner, "window": h.window, "text": h.text, "id": h.id})),
+            "settled": d.live.settled, "open": d.live.open, "levels": d.live.levels.len(), "seconds": d.live.seconds,
             "model_on_disk": self.speech.manage.chosen.on_disk(&crate::speech_models::root())});
         let (m, root) = (&self.speech.manage, crate::speech_models::root());
         out["speech_voice"] = json!({"picked": self.speech.manage.picked_voice().map(|v| v.id.clone()), "language": self.speech.manage.language, "menu": self.settings_menu.built,

@@ -90,6 +90,9 @@ pub enum Event {
     VoiceReady { session: u64, result: Result<u128, String> },
     InputLevel(f32),
     OutputLevel(f32),
+    /// Dictation's recording `take` so far.
+    DictationWords { take: u64, settled: String, open: String },
+    DictationLevel { take: u64, level: f32, seconds: f32 },
     HeardStart { session: u64 },
     /// The words of the turn still being spoken.
     Partial { session: u64, text: String },
@@ -194,11 +197,13 @@ impl Speech {
         let stt = self.manage.chosen;
         match cmd {
             Cmd::DictationToggle { agent, window } => {
-                let effects = self.dictation.toggle(&agent, &window, stt.on_disk(&root));
+                let missing = dictation_missing(&agent, stt, &root);
+                let effects = self.dictation.toggle(&agent, &window, missing);
                 self.run_dictation(effects);
             }
             Cmd::DictationStart { agent, window } => {
-                let effects = self.dictation.start(&agent, &window, stt.on_disk(&root));
+                let missing = dictation_missing(&agent, stt, &root);
+                let effects = self.dictation.start(&agent, &window, missing);
                 self.run_dictation(effects);
             }
             Cmd::DictationStop { agent, window } => {
@@ -386,6 +391,8 @@ impl Speech {
                     self.run_voice(effects);
                 }
             },
+            Event::DictationWords { take, settled, open } => self.dictation.words(take, settled, open),
+            Event::DictationLevel { take, level, seconds } => self.dictation.level(take, level, seconds),
             Event::InputLevel(rms) => return self.voice.input_level(rms, self.epoch.elapsed().as_millis() as u64),
             Event::OutputLevel(rms) => return self.voice.output_level(rms, self.epoch.elapsed().as_millis() as u64),
             Event::HeardStart { session } => {
@@ -439,16 +446,23 @@ impl Speech {
             match effect {
                 dictation::Effect::Record { take } => self.ask_mic(take),
                 dictation::Effect::Finish { take } => {
+                    // A composer's recording has been heard as it went; a terminal's is transcribed whole.
+                    let live = self.mic.as_ref().is_some_and(audio::Mic::live);
                     let samples = self.mic.take().map(audio::Mic::stop).unwrap_or_default();
-                    log(format!("dictation: {} samples ({:.1} s) to transcribe", samples.len(), samples.len() as f32 / 16_000.));
-                    self.worker.transcribe(take, samples, root.clone(), self.manage.chosen);
+                    if live {
+                        self.worker.dictation_finish(take);
+                    } else {
+                        log(format!("dictation: {} samples ({:.1} s) to transcribe", samples.len(), samples.len() as f32 / 16_000.));
+                        self.worker.transcribe(take, samples, root.clone(), self.manage.chosen);
+                    }
                 }
                 dictation::Effect::Discard => {
                     if let Some(mic) = self.mic.take() {
                         mic.stop();
                     }
+                    self.worker.dictation_discard();
                 }
-                dictation::Effect::Download => self.download(Purpose::Dictation, vec![self.manage.chosen]),
+                dictation::Effect::Download => self.download(Purpose::Dictation, self.dictation.needs.clone()),
                 dictation::Effect::CancelDownload => self.cancel_download(Purpose::Dictation),
                 dictation::Effect::Load => self.worker.load(root.clone(), self.manage.chosen),
             }
@@ -539,9 +553,14 @@ impl Speech {
     }
 
     fn open_mic(&mut self, take: u64) {
+        let into_terminal = self.dictation.owner.as_deref().is_some_and(|o| o.starts_with("term:"));
+        let live = (!into_terminal).then(|| {
+            self.worker.dictation_begin(take, speech_models::root(), self.manage.chosen);
+            audio::Live { take, events: self.tx.clone(), worker: self.worker.jobs() }
+        });
         let opened = match stand_in("WHEEL_DICTATION_FILE") {
-            Some(file) => audio::Mic::from_file(&file),
-            None => audio::Mic::open(),
+            Some(file) => audio::Mic::from_file(&file, live),
+            None => audio::Mic::open(live),
         };
         match opened {
             Ok(mic) => {
@@ -610,6 +629,13 @@ impl Speech {
     }
 }
 
+/// The models `owner`'s dictation still needs: the speech-to-text one, and for a composer, whose
+/// words show as they are said, the pause detector.
+fn dictation_missing(owner: &str, stt: speech_models::Model, root: &std::path::Path) -> Vec<speech_models::Model> {
+    let detector = (!owner.starts_with("term:")).then_some(speech_models::SILERO_VAD);
+    [stt].into_iter().chain(detector).filter(|m| !m.on_disk(root)).collect()
+}
+
 /// A WAV file a check names to stand in for the microphone.
 fn stand_in(var: &str) -> Option<PathBuf> {
     std::env::var_os(var).filter(|v| !v.is_empty()).map(PathBuf::from)
@@ -645,7 +671,7 @@ mod tests {
         let clip = PathBuf::from(std::env::var("WHEEL_TEST_CLIP").expect("WHEEL_TEST_CLIP"));
         let (tx, mut rx) = unbounded::<Msg>();
         let worker = worker::Worker::start(tx.clone());
-        let samples = audio::Mic::from_file(&clip).unwrap().stop();
+        let samples = audio::Mic::from_file(&clip, None).unwrap().stop();
         worker.transcribe(1, samples, root.clone(), speech_models::PARAKEET);
         match next(&mut rx, 120) {
             Some(Event::Dictated { take: 1, result: Ok(text), ms, seconds }) => {

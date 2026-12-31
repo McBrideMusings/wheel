@@ -205,20 +205,63 @@ fn read_file(path: &Path) -> Result<Vec<f32>, String> {
     Ok(samples)
 }
 
+/// Where a recording is heard as it goes: its levels to the entity, its audio to the worker.
+pub struct Live {
+    pub take: u64,
+    pub events: UnboundedSender<Msg>,
+    pub worker: Sender<Job>,
+}
+
+impl Live {
+    /// Send `chunk` on; `heard` counts the samples so far.
+    fn send(&self, chunk: Vec<f32>, heard: &AtomicU64) {
+        let total = heard.fetch_add(chunk.len() as u64, Ordering::Relaxed) + chunk.len() as u64;
+        let _ = self.events.unbounded_send(Msg::Event(Event::DictationLevel { take: self.take, level: rms(&chunk), seconds: total as f32 / RATE as f32 }));
+        let _ = self.worker.send(Job::DictationAudio { take: self.take, samples: chunk });
+    }
+}
+
+/// The samples a live stand-in file gives at a time: a tenth of a second.
+const STAND_IN: usize = 1600;
+
 /// Dictation's recorder: the microphone, or a file standing in for it, as 16 kHz mono samples.
 pub struct Mic {
     engine: Option<Retained<AVAudioEngine>>,
+    /// What a recording that is not live kept.
     heard: Arc<Mutex<Vec<f32>>>,
+    live: bool,
+    /// A live stand-in file being fed at speaking pace.
+    feeding: Option<(Arc<AtomicBool>, std::thread::JoinHandle<()>)>,
 }
 
 impl Mic {
-    pub fn from_file(path: &Path) -> Result<Self, String> {
-        Ok(Mic { engine: None, heard: Arc::new(Mutex::new(read_file(path)?)) })
+    pub fn from_file(path: &Path, live: Option<Live>) -> Result<Self, String> {
+        let samples = read_file(path)?;
+        let Some(live) = live else {
+            return Ok(Mic { engine: None, heard: Arc::new(Mutex::new(samples)), live: false, feeding: None });
+        };
+        let stop = Arc::new(AtomicBool::new(false));
+        let stopped = stop.clone();
+        let thread = std::thread::Builder::new()
+            .name("wheel-dictation-file".into())
+            .spawn(move || {
+                let count = AtomicU64::new(0);
+                for chunk in samples.chunks(STAND_IN) {
+                    live.send(chunk.to_vec(), &count);
+                    // Stopped early, the rest goes at once, so a check's words never depend on its timing.
+                    if !stopped.load(Ordering::Relaxed) {
+                        std::thread::sleep(Duration::from_millis(100));
+                    }
+                }
+            })
+            .map_err(|e| e.to_string())?;
+        Ok(Mic { engine: None, heard: Arc::default(), live: true, feeding: Some((stop, thread)) })
     }
 
-    pub fn open() -> Result<Self, String> {
+    pub fn open(live: Option<Live>) -> Result<Self, String> {
         let heard = Arc::new(Mutex::new(Vec::new()));
-        // SAFETY: made and started on the main thread; the tap only converts and appends.
+        let is_live = live.is_some();
+        // SAFETY: made and started on the main thread; the tap only converts, then appends or sends.
         unsafe {
             let engine = AVAudioEngine::new();
             let input = engine.inputNode();
@@ -229,9 +272,13 @@ impl Mic {
             let converter = Converter::new(&format, mono(RATE)).ok_or("The microphone's audio cannot be converted.")?;
             log_format(&format);
             let into = heard.clone();
+            let count = AtomicU64::new(0);
             let tap = RcBlock::new(move |buffer: NonNull<AVAudioPCMBuffer>, _: NonNull<AVAudioTime>| {
                 if let Some(out) = converter.convert(buffer.as_ref()) {
-                    into.lock().unwrap().extend(samples(&out));
+                    match &live {
+                        Some(live) => live.send(samples(&out), &count),
+                        None => into.lock().unwrap().extend(samples(&out)),
+                    }
                 }
             });
             input.installTapOnBus_bufferSize_format_block(0, 4096, Some(&format), RcBlock::as_ptr(&tap));
@@ -240,11 +287,15 @@ impl Mic {
                 input.removeTapOnBus(0);
                 return Err(format!("The microphone did not start: {}", error.localizedDescription()));
             }
-            Ok(Mic { engine: Some(engine), heard })
+            Ok(Mic { engine: Some(engine), heard, live: is_live, feeding: None })
         }
     }
 
-    /// Close the microphone and hand back everything it heard.
+    pub fn live(&self) -> bool {
+        self.live
+    }
+
+    /// Close the microphone; a recording that is not live hands back everything it heard.
     pub fn stop(self) -> Vec<f32> {
         if let Some(engine) = &self.engine {
             // SAFETY: on the main thread, where the engine was made.
@@ -252,6 +303,10 @@ impl Mic {
                 engine.inputNode().removeTapOnBus(0);
                 engine.stop();
             }
+        }
+        if let Some((stop, thread)) = self.feeding {
+            stop.store(true, Ordering::Relaxed);
+            let _ = thread.join();
         }
         std::mem::take(&mut *self.heard.lock().unwrap())
     }

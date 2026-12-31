@@ -317,7 +317,8 @@ impl Client {
         }
         self.keyboard_field().or_else(|| if self.typing_elsewhere() { None } else { self.plugin_field_input() })
             .or_else(|| (!self.typing_elsewhere()).then(|| self.settings_pane_input()).flatten())
-            .or_else(|| self.composer_agent().and_then(|a| self.inputs.get(&self.keys.of(&a)).cloned()))
+            // A composer that is dictating draws no input: the keyboard stays on the pane.
+            .or_else(|| self.composer_agent().filter(|a| self.dictating(a).is_none()).and_then(|a| self.inputs.get(&self.keys.of(&a)).cloned()))
             .or_else(|| (!self.typing_elsewhere()).then(|| self.files_input()).flatten())
     }
 
@@ -373,9 +374,11 @@ impl Client {
 
     /// `composer_fit` for the composer of `agent` in `pane`, `pane_w` wide.
     pub(super) fn composer_fit_for(&self, window: &Window, agent: Option<&str>, pane_w: f32) -> ComposerFit {
-        let draft = agent.and_then(|a| self.drafts.get(&self.keys.of(a))).map(String::as_str).unwrap_or("");
+        // While dictating, the box is as tall as the words it shows.
+        let shown = agent.and_then(|a| self.dictation_shown(a)).map(|(text, _)| text);
+        let draft = shown.as_deref().or_else(|| agent.and_then(|a| self.drafts.get(&self.keys.of(a))).map(String::as_str)).unwrap_or("");
         // The refusal, else dictation's note: whichever the row draws beside the text.
-        let error = agent.and_then(|a| self.composer_errors.get(&self.keys.of(a)).cloned().or_else(|| self.dictation_note(a)));
+        let error = agent.and_then(|a| self.composer_errors.get(&self.keys.of(a)).cloned().or_else(|| self.composer_note(a)));
         wheel_views::composer::composer_fit(window, draft, error.as_deref(), pane_w - PANE_CHROME, crate::racks::Hands::Pointer)
     }
 
@@ -469,7 +472,8 @@ impl Client {
     /// message of attachments alone may go; a chip that failed holds it back until removed.
     pub(super) fn send_draft(&mut self, agent: &str, now: bool) {
         // The draft stays in the box: Enter during a restart sends nothing.
-        if self.paused() {
+        // Words still being heard are not in the draft yet: a send now would leave them behind.
+        if self.paused() || self.dictating(agent).is_some() {
             return;
         }
         let tray = self.attachments.get(&self.keys.of(agent));
@@ -996,7 +1000,7 @@ pub(super) fn mic_button(agent: &str, d: &crate::dictation::Dictation, icon: Opt
     let a = agent.to_owned();
     let tip = if recording { "Stop dictating and put the text in the message" } else { "Dictate: speak, then press again" };
     div().id(gpui::ElementId::Name(format!("dictate-{agent}").into())).tooltip(crate::tooltip::tip(tip))
-        .relative().flex_none().w(px(ROW_BUTTON)).h(px(ROW_BUTTON)).flex().items_center().justify_center().rounded_full().bg(rgb(crate::racks::SURFACE_RAISED))
+        .relative().flex_none().w(px(ROW_BUTTON)).h(px(ROW_BUTTON)).flex().items_center().justify_center().rounded_full().bg(rgb(if recording { crate::racks::STOPPED } else { crate::racks::SURFACE_RAISED }))
         .when(!busy, |d| d.cursor_pointer().on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
             this.toggle_dictation(&a);
             cx.stop_propagation();
@@ -1007,9 +1011,9 @@ pub(super) fn mic_button(agent: &str, d: &crate::dictation::Dictation, icon: Opt
         .child(recorded(agent, "dictate", controls))
 }
 
-/// The symbol and colour the microphone draws for `agent`: a red stop while it records.
+/// The symbol and colour the microphone draws for `agent`: a stop on red while it records.
 pub(super) fn mic_symbol(d: &crate::dictation::Dictation, agent: &str) -> (&'static str, u32) {
-    if d.recording_for(agent) { ("stop.circle.fill", crate::racks::STOPPED) } else { ("mic", crate::racks::TEXT_PRIMARY) }
+    if d.recording_for(agent) { ("stop.fill", crate::racks::ON_ACCENT) } else { ("mic", crate::racks::TEXT_PRIMARY) }
 }
 
 /// The prompt's height above `agent`'s composer: there while it asks or downloads.
@@ -1021,7 +1025,7 @@ pub(super) fn dictation_prompt_height(d: &crate::dictation::Dictation, agent: Op
 /// What the model download fetches, how big, where from and where it is kept, with Download and
 /// Cancel (ADR-0013): shown above the composer the first time the microphone is pressed with no
 /// model on the Mac. While it downloads, its progress and Cancel.
-pub(super) fn dictation_prompt(agent: &str, d: &crate::dictation::Dictation, model: &crate::speech_models::Model, controls: &Rc<crate::view::scoped::Scoped<Control>>, cx: &mut Context<Client>) -> gpui::Div {
+pub(super) fn dictation_prompt(agent: &str, d: &crate::dictation::Dictation, controls: &Rc<crate::view::scoped::Scoped<Control>>, cx: &mut Context<Client>) -> gpui::Div {
     let button = |label: &'static str, id: &'static str, run: fn(&mut Client), cx: &mut Context<Client>| {
         div().id(gpui::ElementId::Name(format!("dictation-{id}-{agent}").into())).relative().px_2().rounded_sm().cursor_pointer().bg(rgb(crate::racks::SURFACE_RAISED)).text_color(rgb(crate::racks::TEXT_PRIMARY))
             .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
@@ -1032,10 +1036,9 @@ pub(super) fn dictation_prompt(agent: &str, d: &crate::dictation::Dictation, mod
             .child(label)
             .child(recorded(agent, &format!("dictation {id}"), controls))
     };
-    let model = *model;
     let text = match d.phase {
-        crate::dictation::Phase::Downloading(p) => format!("Downloading {} ({}), {}%", model.name, model.size(), (p * 100.).floor() as u32),
-        _ => crate::dictation::prompt(&model, &crate::speech_models::root()),
+        crate::dictation::Phase::Downloading(p) => format!("Downloading {}, {}%", d.needs.iter().map(|m| format!("{} ({})", m.name, m.size())).collect::<Vec<_>>().join(" and "), (p * 100.).floor() as u32),
+        _ => crate::dictation::prompt(&d.needs, &crate::speech_models::root()),
     };
     let asking = d.phase == crate::dictation::Phase::Asking;
     div().flex_none().h(px(DICTATION_PROMPT)).mt_1().px_2().py_1().rounded_sm().bg(rgb(crate::racks::SURFACE_CARD)).border_1().border_color(rgb(crate::racks::LINE_HAIRLINE))

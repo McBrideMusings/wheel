@@ -27,6 +27,10 @@ const PREROLL: usize = RATE as usize * 4 / 10;
 const KEPT: usize = RATE as usize * 2;
 /// The pause that ends a phrase: it is transcribed once, and the turn may go on.
 const PHRASE_PAUSE: f32 = 0.3;
+/// The pause that settles a dictated phrase: longer than voice mode's, so a breath does not end a sentence.
+const DICTATION_PAUSE: f32 = 0.6;
+/// The most silence dictation keeps before cutting it off as a phrase of its own.
+const SILENT_CUT: usize = RATE as usize * 20;
 /// The longest pause one message may hold.
 const TURN_PAUSE: f32 = 1.2;
 /// The speech the VAD needs to hear before it says the person is speaking again.
@@ -56,6 +60,11 @@ pub enum Job {
     /// Drop a turn half heard (mute).
     VoiceReset,
     VoiceEnd,
+    /// Recording `take` starts: its audio follows, and its words go back as they are heard.
+    DictationBegin { take: u64, root: PathBuf, model: Model },
+    DictationAudio { take: u64, samples: Vec<f32> },
+    DictationFinish { take: u64 },
+    DictationDiscard,
 }
 
 pub struct Worker {
@@ -79,6 +88,15 @@ impl Worker {
     }
     pub fn transcribe(&self, take: u64, samples: Vec<f32>, root: PathBuf, model: Model) {
         let _ = self.jobs.send(Job::Transcribe { take, samples, root, model });
+    }
+    pub fn dictation_begin(&self, take: u64, root: PathBuf, model: Model) {
+        let _ = self.jobs.send(Job::DictationBegin { take, root, model });
+    }
+    pub fn dictation_finish(&self, take: u64) {
+        let _ = self.jobs.send(Job::DictationFinish { take });
+    }
+    pub fn dictation_discard(&self) {
+        let _ = self.jobs.send(Job::DictationDiscard);
     }
     pub fn voice_begin(&self, session: u64, root: PathBuf, model: Model) {
         let _ = self.jobs.send(Job::VoiceBegin { session, root, model });
@@ -138,7 +156,105 @@ impl Turn {
     }
 }
 
+/// One dictation recording: the audio since its last pause, and the words before it.
+struct Take {
+    take: u64,
+    root: PathBuf,
+    model: Model,
+    /// None when it did not load: the whole recording is then transcribed at its end.
+    vad: Option<SileroVad>,
+    /// Samples short of a VAD window.
+    partial: Vec<f32>,
+    /// Every sample since the last cut, `kept[0]` being sample `kept_from`.
+    kept: Vec<f32>,
+    kept_from: usize,
+    words: String,
+    open: String,
+    /// New speech since the last look, and how much to wait for before the next.
+    unseen: usize,
+    wait: usize,
+    samples: usize,
+    ms: u128,
+}
+
+fn joined(words: &str, more: &str) -> String {
+    [words, more].into_iter().filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ")
+}
+
+impl Take {
+    /// Cut the first `len` samples kept off as a phrase: its words are settled.
+    fn settle(&mut self, len: usize, recognizer: &mut TransducerRecognizer) {
+        let len = len.min(self.kept.len());
+        if len == 0 {
+            return;
+        }
+        let phrase: Vec<f32> = self.kept.drain(..len).collect();
+        self.kept_from += len;
+        let started = Instant::now();
+        let text = transcribe(recognizer, &phrase);
+        self.ms += started.elapsed().as_millis();
+        crate::applog::info("speech", &format!("dictation: phrase of {:.1} s settled, {} character(s) in {} ms", len as f32 / RATE as f32, text.chars().count(), started.elapsed().as_millis()));
+        self.words = joined(&self.words, &text);
+        self.open.clear();
+        self.unseen = 0;
+    }
+
+    /// Feed `samples`; true when the words to show changed.
+    fn hear(&mut self, samples: &[f32], recognizer: &mut TransducerRecognizer) -> bool {
+        self.samples += samples.len();
+        let Some(vad) = self.vad.as_mut() else {
+            self.kept.extend_from_slice(samples);
+            return false;
+        };
+        let before = (self.words.len(), self.open.clone());
+        self.partial.extend_from_slice(samples);
+        let whole = self.partial.len() / VAD_WINDOW * VAD_WINDOW;
+        let windows: Vec<f32> = self.partial.drain(..whole).collect();
+        let mut ends = vec![];
+        let mut speaking = false;
+        for window in windows.chunks(VAD_WINDOW) {
+            vad.accept_waveform(window.to_vec());
+            self.kept.extend_from_slice(window);
+            speaking = vad.is_speech();
+            if speaking {
+                self.unseen += window.len();
+            }
+            while !vad.is_empty() {
+                let segment = vad.front();
+                vad.pop();
+                ends.push(segment.start.max(0) as usize + segment.samples.len());
+            }
+        }
+        for end in ends {
+            let len = end.saturating_sub(self.kept_from);
+            self.settle(len, recognizer);
+        }
+        if !speaking && self.kept.len() > SILENT_CUT {
+            let len = self.kept.len() - PREROLL;
+            self.settle(len, recognizer);
+        }
+        if speaking && self.unseen >= self.wait {
+            self.unseen = 0;
+            let started = Instant::now();
+            self.open = transcribe(recognizer, &self.kept);
+            // A model behind the speech looks less often, never not at all.
+            self.wait = LOOK.max((started.elapsed().as_secs_f32() * 2. * RATE as f32) as usize);
+        }
+        before != (self.words.len(), self.open.clone())
+    }
+
+    /// The whole recording's words: the settled ones as they were, then what follows them.
+    fn finish(mut self, recognizer: &mut TransducerRecognizer) -> (String, u128, f32) {
+        let seconds = self.samples as f32 / RATE as f32;
+        self.kept.append(&mut self.partial);
+        let len = self.kept.len();
+        self.settle(len, recognizer);
+        (self.words, self.ms, seconds)
+    }
+}
+
 fn run(jobs: Receiver<Job>, events: UnboundedSender<Msg>) {
+    let mut take: Option<Take> = None;
     let mut state = State::default();
     let send = |event: Event| {
         let _ = events.unbounded_send(Msg::Event(event));
@@ -158,7 +274,7 @@ fn run(jobs: Receiver<Job>, events: UnboundedSender<Msg>) {
             }
             Job::VoiceBegin { session, root, model } => {
                 let started = Instant::now();
-                let result = state.recognizer(&root, &model).map(|_| ()).and_then(|()| Ok((vad(&root)?, judge(&root)?))).map(|(vad, judge)| {
+                let result = state.recognizer(&root, &model).map(|_| ()).and_then(|()| Ok((vad(&root, PHRASE_PAUSE)?, judge(&root)?))).map(|(vad, judge)| {
                     state.judge = Some(judge);
                     state.vad = Some((root, vad));
                     state.session = Some(session);
@@ -175,11 +291,40 @@ fn run(jobs: Receiver<Job>, events: UnboundedSender<Msg>) {
             Job::VoiceReset => {
                 // A fresh VAD, so its sample count starts again with what is kept.
                 if let Some((root, _)) = state.vad.take() {
-                    state.vad = vad(&root).ok().map(|v| (root, v));
+                    state.vad = vad(&root, PHRASE_PAUSE).ok().map(|v| (root, v));
                 }
                 state.listen_afresh();
             }
             Job::Unload => state.recognizer = None,
+            Job::DictationBegin { take: id, root, model } => {
+                let vad = state.recognizer(&root, &model).map(|_| ()).and_then(|()| vad(&root, DICTATION_PAUSE));
+                if let Err(why) = &vad {
+                    crate::applog::warn("speech", &format!("dictation: no live words: {why}"));
+                }
+                take = Some(Take { take: id, root, model, vad: vad.ok(), partial: vec![], kept: vec![], kept_from: 0, words: String::new(), open: String::new(), unseen: 0, wait: LOOK, samples: 0, ms: 0 });
+            }
+            Job::DictationAudio { take: id, samples } => {
+                if let Some(t) = take.as_mut().filter(|t| t.take == id)
+                    && let Ok(recognizer) = state.recognizer(&t.root, &t.model)
+                    && t.hear(&samples, recognizer)
+                {
+                    send(Event::DictationWords { take: id, settled: t.words.clone(), open: t.open.clone() });
+                }
+            }
+            Job::DictationFinish { take: id } => {
+                if let Some(t) = take.take().filter(|t| t.take == id) {
+                    let seconds = t.samples as f32 / RATE as f32;
+                    let (result, ms, seconds) = match state.recognizer(&t.root, &t.model) {
+                        Ok(recognizer) => {
+                            let (words, ms, seconds) = t.finish(recognizer);
+                            (Ok(words), ms, seconds)
+                        }
+                        Err(why) => (Err(why), 0, seconds),
+                    };
+                    send(Event::Dictated { take: id, result, ms, seconds });
+                }
+            }
+            Job::DictationDiscard => take = None,
             Job::VoiceEnd => {
                 state.session = None;
                 state.vad = None;
@@ -362,7 +507,7 @@ fn unfinished(judge: &TurnModel, audio: &[f32]) -> bool {
     }
 }
 
-fn vad(root: &Path) -> Result<SileroVad, String> {
+fn vad(root: &Path, pause: f32) -> Result<SileroVad, String> {
     if !SILERO_VAD.on_disk(root) {
         return Err(format!("{} is not in {}", SILERO_VAD.name, SILERO_VAD.dir(root).display()));
     }
@@ -370,7 +515,7 @@ fn vad(root: &Path) -> Result<SileroVad, String> {
         SileroVadConfig {
             model: SILERO_VAD.path(root, "silero_vad.onnx").to_string_lossy().into_owned(),
             threshold: 0.5,
-            min_silence_duration: PHRASE_PAUSE,
+            min_silence_duration: pause,
             min_speech_duration: MIN_SPEECH,
             // The default ends a turn after half a second of speech.
             // A cut here ends a phrase, never the turn.
@@ -405,7 +550,7 @@ mod tests {
 
     /// The turns the real VAD finds in `speech`, `pause` seconds of silence, `speech` again.
     fn turns(root: &Path, speech: &[f32], pause: f32) -> usize {
-        let mut state = State { vad: Some((root.to_owned(), vad(root).unwrap())), ..Default::default() };
+        let mut state = State { vad: Some((root.to_owned(), vad(root, PHRASE_PAUSE).unwrap())), ..Default::default() };
         let mut audio = speech.to_vec();
         audio.resize(audio.len() + (pause * RATE as f32) as usize, 0.);
         audio.extend_from_slice(speech);
@@ -434,9 +579,9 @@ mod tests {
             if !name.ends_with(".wav") {
                 continue;
             }
-            let mut audio = crate::speech::audio::Mic::from_file(&path).unwrap().stop();
+            let mut audio = crate::speech::audio::Mic::from_file(&path, None).unwrap().stop();
             audio.resize(audio.len() + 4 * RATE as usize, 0.);
-            let mut state = State { vad: Some((root.clone(), vad(&root).unwrap())), judge: Some(judge(&root).unwrap()), ..Default::default() };
+            let mut state = State { vad: Some((root.clone(), vad(&root, PHRASE_PAUSE).unwrap())), judge: Some(judge(&root).unwrap()), ..Default::default() };
             // Samples fed when the turn ended.
             let (fed, ended) = (std::cell::Cell::new(0), std::cell::Cell::new(0));
             for buffer in audio.chunks(1600) {
@@ -458,7 +603,7 @@ mod tests {
     fn a_short_pause_stays_in_one_turn_and_a_long_one_ends_it() {
         let root = PathBuf::from(std::env::var("WHEEL_TEST_SPEECH_MODELS").expect("WHEEL_TEST_SPEECH_MODELS"));
         let clip = PathBuf::from(std::env::var("WHEEL_TEST_CLIP").expect("WHEEL_TEST_CLIP"));
-        let samples = crate::speech::audio::Mic::from_file(&clip).unwrap().stop();
+        let samples = crate::speech::audio::Mic::from_file(&clip, None).unwrap().stop();
         let start = samples.iter().position(|s| s.abs() > 0.02).expect("the clip has speech");
         let speech = &samples[start..start + RATE as usize * 3 / 2];
         for pause in [0.2, 0.45, 0.8, 1.1] {

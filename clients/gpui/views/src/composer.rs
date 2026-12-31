@@ -81,6 +81,10 @@ pub struct ComposerBox {
     pub fit: ComposerFit,
     pub hands: Hands,
     pub input: Option<Entity<InputState>>,
+    /// Drawn in the input's place: the words of a recording still being heard.
+    pub draft_overlay: Option<AnyElement>,
+    /// Fills the button row between the config chips and the ring.
+    pub middle: Option<AnyElement>,
     /// wheeld's refusal, or with `muted` a note drawn grey, beside the draft.
     pub error: Option<String>,
     pub muted: bool,
@@ -129,7 +133,10 @@ pub fn composer_box(b: ComposerBox) -> gpui::Div {
                         .flex_1()
                         .min_w_0()
                         .h(px(b.fit.lines_h))
-                        .children(b.input.map(|input| Input::new(&input).appearance(false).p_0().text_size(gpui::rems(COMPOSER_TEXT_REMS)).h(px(b.fit.lines_h))))
+                        .map(|d| match (b.draft_overlay, b.input) {
+                            (Some(overlay), _) => d.child(overlay),
+                            (None, input) => d.children(input.map(|input| Input::new(&input).appearance(false).p_0().text_size(gpui::rems(COMPOSER_TEXT_REMS)).h(px(b.fit.lines_h)))),
+                        })
                         .children(b.draft_mark),
                 )
                 .children(b.error.map(|e| div().flex_none().w(px(b.fit.error_w)).text_xs().text_color(rgb(if b.muted { racks::TEXT_SECONDARY } else { racks::STOPPED })).child(e))),
@@ -144,7 +151,7 @@ pub fn composer_box(b: ComposerBox) -> gpui::Div {
                 .gap(px(ROW_GAP))
                 .children(b.plus)
                 .children(b.config)
-                .child(div().flex_1())
+                .child(b.middle.unwrap_or_else(|| div().flex_1().into_any_element()))
                 .children(b.ring)
                 .children(b.mic)
                 .child(b.round.unwrap_or_else(|| div().id("round-slot").flex_none().size(px(b.hands.composer_button())).into_any_element())),

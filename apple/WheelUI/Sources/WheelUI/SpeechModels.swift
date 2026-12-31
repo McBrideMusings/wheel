@@ -27,7 +27,7 @@ public final class SpeechModels {
     public nonisolated static let v2 = SpeechModel(id: "v2", name: "Parakeet TDT 0.6b v2", size: "464.4 MB",
                                        source: "huggingface.co/FluidInference/parakeet-tdt-0.6b-v2-coreml", role: "Speech to text, English only")
     public nonisolated static let vad = SpeechModel(id: "vad", name: "Silero VAD v6", size: "1.1 MB",
-                                        source: "huggingface.co/FluidInference/silero-vad-coreml", role: "Hears when you stop speaking, for voice mode")
+                                        source: "huggingface.co/FluidInference/silero-vad-coreml", role: "Hears when you stop speaking, for dictation and voice mode")
     public nonisolated static let speechToText = [v3, v2]
     public nonisolated static let all = [v3, v2, vad]
 
@@ -140,7 +140,7 @@ public final class SpeechModels {
         let voicing = ![.off, .asking, .downloading].contains(Voice.shared.phase)
         if voicing && (model == chosen || model == Self.vad) { return "Voice mode is using it." }
         let dictating = Dictation.shared.phase == .recording || Dictation.shared.phase == .transcribing
-        if dictating && model == chosen { return "Dictation is using it." }
+        if dictating && (model == chosen || model == Self.vad) { return "Dictation is using it." }
         return nil
     }
 

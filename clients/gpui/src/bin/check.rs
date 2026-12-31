@@ -3269,6 +3269,11 @@ fn check_models() -> Option<PathBuf> {
     std::env::var_os("WHEEL_CHECK_SPEECH_MODELS").map(PathBuf::from).filter(|p| wheel_gpui::speech_models::PARAKEET.on_disk(p) && wheel_gpui::speech_models::VOICE_ONLY.iter().all(|m| m.on_disk(p)))
 }
 
+/// The folder `WHEEL_CHECK_SPEECH_MODELS` names, when it holds what dictation runs.
+fn dictation_models() -> Option<PathBuf> {
+    std::env::var_os("WHEEL_CHECK_SPEECH_MODELS").map(PathBuf::from).filter(|p| wheel_gpui::speech_models::PARAKEET.on_disk(p) && wheel_gpui::speech_models::SILERO_VAD.on_disk(p))
+}
+
 /// A `say` clip of `words`, 16 kHz, standing in for the microphone.
 fn spoken_clip(path: &std::path::Path, words: &str) -> Result<()> {
     let said = std::process::Command::new("/usr/bin/say").arg("-o").arg(path).args(["--data-format=LEI16@16000", words]).status()?;
@@ -3421,7 +3426,7 @@ async fn dictation(run: Run, agent_name: String, cx: &mut AsyncApp) -> Result<(R
     }
     ensure!(asked["phase"] == "asking" && asked["owner"] == agent_name.as_str() && drawn("dictation cancel", cx)?, "with no model the microphone asked nothing: {asked}");
     let prompt = window.update(cx, |c, _, _| c.dictation_prompt_text())?;
-    for named in ["Parakeet TDT 0.6b v3", "670.6 MB", "huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8", "no-models/parakeet"] {
+    for named in ["Parakeet TDT 0.6b v3", "670.6 MB", "huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8", "Silero VAD", "no-models"] {
         ensure!(prompt.contains(named), "the prompt does not name {named:?}: {prompt:?}");
     }
     draw(window, Some(output.join("dictation-prompt.png")), cx)?;
@@ -3510,7 +3515,7 @@ async fn dictation(run: Run, agent_name: String, cx: &mut AsyncApp) -> Result<(R
     ensure!(state(cx)?["phase"] == "idle", "Cancel over the terminal left {}", state(cx)?);
     focus(&agent_pane, cx)?;
     let hold = json!({"composer": held["phase"], "terminal": over_terminal["phase"]});
-    let Some(models) = check_models() else {
+    let Some(models) = dictation_models() else {
         let report = json!({"asked": asked["phase"], "prompt": prompt, "hold": hold, "transcribed": "not run: WHEEL_CHECK_SPEECH_MODELS names no folder holding the models"});
         return Ok((Run { connection, layouts, window, native, markers, output }, report));
     };
@@ -3539,9 +3544,26 @@ async fn dictation(run: Run, agent_name: String, cx: &mut AsyncApp) -> Result<(R
     }
     ensure!(recording["phase"] == "recording" && recording["model_on_disk"] == true, "the press started no recording: {recording}");
     draw(window, None, cx)?;
-    let listening = window.update(cx, |c, _, _| c.dictation_note(&agent_name))?;
-    ensure!(listening.as_deref() == Some("Listening…"), "while recording the composer said {listening:?}");
+    ensure!(window.update(cx, |c, _, _| c.control_bounds(&agent_name, "dictation discard"))?.is_some(), "while recording the composer drew no Cancel");
+    // The stand-in file is fed at speaking pace: the level moves and the words show before the stop.
+    for _ in 0..600 {
+        pump(&mut connection, 100, &mut layouts, window, cx).await?;
+        recording = state(cx)?;
+        if recording["open"] != "" || recording["settled"] != "" {
+            break;
+        }
+    }
+    ensure!(recording["levels"].as_u64() > Some(0) && (recording["open"] != "" || recording["settled"] != ""), "nothing was heard while recording: {recording}");
+    draw(window, None, cx)?;
     draw(window, Some(output.join("composer-dictating.png")), cx)?;
+    ensure!(window.update(cx, |c, _, _| c.draft(&agent_name))? == "Then", "the draft changed while recording");
+    // Cancel leaves the draft as it was; a second recording is stopped.
+    press_named(&native, window, &agent_name, "dictation discard", cx).await?;
+    tick(cx, 100).await;
+    let (cancelled, kept) = (state(cx)?, window.update(cx, |c, _, _| c.draft(&agent_name))?);
+    ensure!(cancelled["phase"] == "idle" && kept == "Then", "Cancel left {kept:?}; state {cancelled}");
+    draw(window, None, cx)?;
+    press_named(&native, window, &agent_name, "dictate", cx).await?;
     tick(cx, 400).await;
     press_named(&native, window, &agent_name, "dictate", cx).await?;
     let started = std::time::Instant::now();
@@ -3597,7 +3619,7 @@ async fn dictation(run: Run, agent_name: String, cx: &mut AsyncApp) -> Result<(R
     ensure!(sent.to_lowercase().contains("cargo test"), "the dictated words never reached the terminal: {sent:?}; state {}", state(cx)?);
     draw(window, Some(output.join("terminal-dictated.png")), cx)?;
     focus(&agent_pane, cx)?;
-    let report = json!({"asked": asked["phase"], "prompt": prompt, "hold": hold, "listening_note": listening, "draft": draft, "transcribed_ms": started.elapsed().as_millis() as u64});
+    let report = json!({"asked": asked["phase"], "prompt": prompt, "hold": hold, "draft": draft, "transcribed_ms": started.elapsed().as_millis() as u64});
     Ok((Run { connection, layouts, window, native, markers, output }, report))
 }
 

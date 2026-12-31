@@ -532,7 +532,7 @@ impl Client {
         let dictation = &self.speech.dictation;
         let content = if dictation.prompt_for(owner) {
             // As tall as its words: a terminal is often narrower than a composer.
-            composer::dictation_prompt(owner, dictation, &self.speech.manage.chosen, &self.controls, cx).h_auto()
+            composer::dictation_prompt(owner, dictation, &self.controls, cx).h_auto()
         } else {
             let note = self.dictation_note(owner)?;
             div().px_2().py_1().rounded_sm().bg(rgb(crate::racks::SURFACE_CARD)).border_1().border_color(rgb(crate::racks::LINE_HAIRLINE))

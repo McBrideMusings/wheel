@@ -13,6 +13,8 @@ pub use card_rows::PAGE_H as CARD_PAGE_H;
 mod closing;
 mod commands;
 mod composer;
+mod dictation_live;
+mod waveform;
 use body::Part;
 use composer::{ComposerKey, ComposerKeys};
 mod mention;
@@ -3274,6 +3276,8 @@ impl Client {
             Some(agent) if zone.is_none() => Some(self.footer_items_row(&p.leaf.id, agent, harness, footer_w, footer_h, window, cx).into_any_element()),
             _ => None,
         };
+        let draft_overlay = agent.and_then(|a| self.dictation_text(a, &placeholder, fit.lines_h)).map(IntoElement::into_any_element);
+        let middle = agent.and_then(|a| self.dictation_row(a, cx)).map(IntoElement::into_any_element);
         let t = agent.and_then(|a| self.transcripts.get(a));
         let focused = self.keyboard_target().as_ref() == Some(&p.leaf.id);
         let menu = self.menu.clone().filter(|(a, _)| Some(a.as_str()) == agent).map(|(_, o)| o);
@@ -3307,14 +3311,14 @@ impl Client {
                 let query = self.drafts.get(&self.keys.of(a)).and_then(|d| crate::pane_mention::query(d)).unwrap_or_default().to_owned();
                 self.mention_list(a, &listed, at, &query, cx)
             }));
-        let prompt = agent.filter(|_| prompt_h > 0.).map(|a| if typing { composer::dictation_prompt(a, &self.speech.dictation, &self.speech.manage.chosen, &self.controls, cx) } else { self.voice_prompt(a, cx) });
+        let prompt = agent.filter(|_| prompt_h > 0.).map(|a| if typing { composer::dictation_prompt(a, &self.speech.dictation, &self.controls, cx) } else { self.voice_prompt(a, cx) });
         let list = match (list, prompt) {
             (Some(list), Some(prompt)) => Some(div().flex_none().flex().flex_col().child(list).child(prompt)),
             (list, prompt) => list.or(prompt),
         };
         // wheeld's refusal, else dictation's note, drawn grey.
         let refusal = agent.and_then(|a| self.composer_errors.get(&self.keys.of(a))).cloned();
-        let note = agent.filter(|_| refusal.is_none()).and_then(|a| self.dictation_note(a));
+        let note = agent.filter(|_| refusal.is_none()).and_then(|a| self.composer_note(a));
         let muted = note.is_some();
         let error = refusal.or(note);
         let error = error.as_deref();
@@ -3333,14 +3337,16 @@ impl Client {
         });
         // Hidden while a request waits (HANDOFF.md §4.6): the card's buttons answer, and ⌘. still stops.
         let stop = agent.filter(|_| !asking).map(|a| {
-            let state = crate::composer::right_button(busy, self.holds_message(a), self.voice_offered());
+            // Nothing is sent and voice mode is not opened while words are still being heard.
+            let state = if self.dictating(a).is_some() { crate::composer::right_button(busy, false, false) } else { crate::composer::right_button(busy, self.holds_message(a), self.voice_offered()) };
             let (symbol, color) = composer::right_symbol(state);
             let button = composer::right_button(a, &p.leaf.id, state, title::symbol(&self.symbols, symbol, 11., color), &self.controls, cx);
             self.guarded(&format!("round-{a}"), button)
         });
         let mic = agent.map(|a| {
             let (symbol, color) = composer::mic_symbol(&self.speech.dictation, a);
-            let button = composer::mic_button(a, &self.speech.dictation, title::symbol(&self.symbols, symbol, 15., color), &self.controls, cx);
+            let size = if self.speech.dictation.recording_for(a) { 11. } else { 15. };
+            let button = composer::mic_button(a, &self.speech.dictation, title::symbol(&self.symbols, symbol, size, color), &self.controls, cx);
             self.guarded(&format!("mic-{a}"), button)
         });
         // As tall as the row's buttons.
@@ -3370,7 +3376,7 @@ impl Client {
         let ring = agent.map(|a| context_ring(&p.leaf.id, a, t, raw, extras.figure, &self.controls, cx));
         let over = cx.has_active_drag() && agent.is_some_and(|a| self.file_drag.as_ref().is_some_and(|(held, _)| held == a));
         let room = composer_h + footer.height + STACK_GAPS + card_h + list_h + chips_h + tasks.height;
-        (chat_foot(&p.leaf.id, agent, body, room, card, list, tasks.strip, Attach { hint, snippets, chips, plus, over }, Composer { width: box_w - 2. * PAD, fit, input, error, muted, config, ring, mic, stop, voice, hidden: slot == crate::voice::Slot::Hidden, covered: expanded }, footer, &self.controls, cx), room)
+        (chat_foot(&p.leaf.id, agent, body, room, card, list, tasks.strip, Attach { hint, snippets, chips, plus, over }, Composer { width: box_w - 2. * PAD, fit, input, draft_overlay, middle, error, muted, config, ring, mic, stop, voice, hidden: slot == crate::voice::Slot::Hidden, covered: expanded }, footer, &self.controls, cx), room)
     }
     /// Draw `part` of pane `pane`, for its cached view, and the room it takes when it is a chat's
     /// foot: what it records while drawing replaces what it recorded last time it drew.
@@ -4155,6 +4161,9 @@ struct Composer<'a> {
     width: f32,
     fit: composer::ComposerFit,
     input: Option<gpui::Entity<InputState>>,
+    /// The words of a recording still being heard, in the input's place, and its waveform row.
+    draft_overlay: Option<gpui::AnyElement>,
+    middle: Option<gpui::AnyElement>,
     error: Option<&'a str>,
     /// The agent's config controls, the model chip first then the settings button (`row_model`, `row_settings`, `config_control`), and its
     /// context ring, after the draft (`context_ring`).
@@ -4201,6 +4210,8 @@ fn chat_foot(pane: &str, agent: Option<&str>, height: f32, room: f32, card: Opti
                 fit: composer.fit,
                 hands: crate::racks::Hands::Pointer,
                 input: composer.input,
+                draft_overlay: composer.draft_overlay,
+                middle: composer.middle,
                 error: composer.error.map(str::to_owned),
                 muted: composer.muted,
                 plus: attach.plus.map(IntoElement::into_any_element),

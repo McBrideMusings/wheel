@@ -51,7 +51,9 @@ impl Client {
             }
         }
         // Only the level moved: a window not showing the orb draws nothing new.
-        let level_only = self.speech.dictation == *dictation && self.speech.voice.same_but_level(voice) && self.speech.manage == *manage;
+        // A recording's level is drawn only in the window that records.
+        let waveform_moved = self.speech.dictation != *dictation && dictation.window.as_deref() == Some(self.dictation_key().as_str());
+        let level_only = !waveform_moved && self.speech.dictation.same_but_level(dictation) && self.speech.voice.same_but_level(voice) && self.speech.manage == *manage;
         self.speech = SpeechState { dictation: dictation.clone(), voice: voice.clone(), manage: manage.clone() };
         if let Some(s) = self.voice.as_mut() {
             if s.moved_away(&window, voice) {
@@ -96,12 +98,12 @@ impl Client {
 
     /// The line under `agent`'s composer while dictation works for it.
     pub fn dictation_note(&self, agent: &str) -> Option<String> {
-        self.speech.dictation.note(agent, &self.speech.manage.chosen)
+        self.speech.dictation.note(agent)
     }
 
     /// The download prompt's text, as drawn.
     pub fn dictation_prompt_text(&self) -> String {
-        crate::dictation::prompt(&self.speech.manage.chosen, &crate::speech_models::root())
+        crate::dictation::prompt(&self.speech.dictation.needs, &crate::speech_models::root())
     }
 
     /// The microphone in `agent`'s composer.

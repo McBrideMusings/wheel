@@ -104,14 +104,14 @@ pub enum Effect {
     Save(Model),
 }
 
-/// Why `model` cannot be removed or replaced now, or None. A model dictation records or transcribes
-/// with, or one voice mode runs (its speech-to-text model and the VAD), stays while that runs.
+/// Why `model` cannot be removed or replaced now, or None. A model dictation or voice mode runs
+/// (the speech-to-text model and the VAD) stays while that runs.
 pub fn in_use(model: &Model, chosen: &Model, dictation: &Dictation, voice: &Voice) -> Option<&'static str> {
     let dictating = matches!(dictation.phase, dictation::Phase::Recording | dictation::Phase::Transcribing);
     let voicing = !matches!(voice.phase, voice::Phase::Off | voice::Phase::Asking | voice::Phase::Downloading);
     if voicing && (model == chosen || speech_models::VOICE_ONLY.contains(model)) {
         Some("Voice mode is using it.")
-    } else if dictating && model == chosen {
+    } else if dictating && (model == chosen || *model == speech_models::SILERO_VAD) {
         Some("Dictation is using it.")
     } else {
         None
@@ -264,8 +264,8 @@ mod tests {
         let (rec, idle_voice) = (recording(), Voice::default());
         assert_eq!(m.remove(PARAKEET, &rec, &idle_voice), vec![]);
         assert_eq!(m.problem.as_deref(), Some("Parakeet TDT 0.6b v3 cannot be removed now: Dictation is using it."));
-        // Dictation does not hold the VAD or the model it is not using.
-        assert_eq!(m.remove(SILERO_VAD, &rec, &idle_voice), vec![Effect::Remove(SILERO_VAD)]);
+        // Dictation holds the VAD, not the model it is not using.
+        assert_eq!(m.remove(SILERO_VAD, &rec, &idle_voice), vec![]);
         assert_eq!(m.remove(PARAKEET_V2, &rec, &idle_voice), vec![Effect::Remove(PARAKEET_V2)]);
         let (idle, on) = (Dictation::default(), voice_on());
         assert_eq!(m.remove(SILERO_VAD, &idle, &on), vec![]);

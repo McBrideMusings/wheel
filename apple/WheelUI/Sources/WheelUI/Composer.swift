@@ -152,11 +152,68 @@ public struct Composer: View {
     /// On the phone a composer nobody is writing in is one row: +, the placeholder, the mic and the action button.
     private var collapsed: Bool {
         #if os(iOS)
-        !focused && draft.isEmpty && attachments.isEmpty && error == nil && dictationNote == nil
+        !focused && draft.isEmpty && attachments.isEmpty && error == nil && dictationNote == nil && !dictating
         #else
         false
         #endif
     }
+
+    /// Whether this composer's words are still being heard: nothing is sent until they are its draft's.
+    private var dictating: Bool {
+        #if os(iOS)
+        let d = Dictation.shared
+        return dictation != nil && d.owner == dictation && (d.phase == .recording || d.phase == .transcribing)
+        #else
+        false
+        #endif
+    }
+
+    /// The refusal, else what dictation is doing.
+    @ViewBuilder private var statusLine: some View {
+        if let error {
+            Text(error).font(ChatFont.meta).foregroundStyle(Racks.Tone.stopped.color).lineLimit(2)
+        } else if let note = dictationNote {
+            Text(note).font(ChatFont.meta).foregroundStyle(Racks.Tone.textSecondary.color).lineLimit(2)
+        }
+    }
+
+    #if os(iOS)
+    /// The draft and the words heard so far, the ones that may still change in grey, its end kept in view.
+    private var dictationText: some View {
+        let words = Dictation.shared.live.shown(after: draft)
+        var open = AttributedString(words.open)
+        open.foregroundColor = Racks.Tone.textTertiary.color
+        var text = AttributedString(words.settled) + open
+        if text.characters.isEmpty {
+            text = AttributedString(placeholder)
+            text.foregroundColor = Racks.Tone.textTertiary.color
+        }
+        return ViewThatFits(in: .vertical) {
+            Text(text).fixedSize(horizontal: false, vertical: true)
+            ScrollView { Text(text).frame(maxWidth: .infinity, alignment: .leading) }.defaultScrollAnchor(.bottom)
+        }
+        .font(ChatFont.body)
+        .frame(maxWidth: .infinity, minHeight: Self.fieldHeight - 16, maxHeight: 104, alignment: .topLeading)
+        .accessibilityIdentifier("dictation words")
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(.horizontal, 5)
+        .padding(.vertical, 8)
+    }
+
+    /// The button row's room while recording: the level, the time and Cancel.
+    private var dictationRow: some View {
+        let live = Dictation.shared.live
+        return HStack(spacing: Racks.Space.gapSmall) {
+            VoiceWaveform(levels: live.levels, color: Racks.Tone.textPrimary.color)
+            Text(Duration.seconds(Int(live.seconds)).formatted(.time(pattern: .minuteSecond)))
+                .font(ChatFont.meta).monospacedDigit().foregroundStyle(Racks.Tone.textSecondary.color)
+                .fixedSize()
+            Button { Dictation.shared.cancel() } label: { Image(systemName: "xmark").composerRound() }
+                .buttonStyle(.chat("composer", "Cancel dictation"))
+                .accessibilityLabel("Cancel dictation")
+        }
+    }
+    #endif
 
     private func takeKeyboard() {
         #if os(iOS)
@@ -187,7 +244,10 @@ public struct Composer: View {
             // One view per place, the same in both shapes: a control that moved in the tree would drop the sheet it holds open.
             ComposerRows(collapsed: collapsed) {
                 ZStack(alignment: .topLeading) {
-                    if draft.isEmpty {
+                    #if os(iOS)
+                    if dictating { dictationText }
+                    #endif
+                    if draft.isEmpty && !dictating {
                         Text(placeholder)
                             .font(ChatFont.body)
                             .foregroundStyle(Racks.Tone.textTertiary.color)
@@ -206,6 +266,10 @@ public struct Composer: View {
                             UILog.info("composer: keyboard \(now ? "up" : "down")")
                             if now { onFocus() }
                         }
+                        // Kept, with its keyboard, under the words being heard.
+                        .opacity(dictating ? 0 : 1)
+                        .frame(height: dictating ? 0 : nil)
+                        .clipped()
                         .onChange(of: focusRequest) { takeKeyboard() }
                         .onChange(of: draft) {
                             highlighted = 0
@@ -261,13 +325,20 @@ public struct Composer: View {
                 ZStack {
                     if let accessory { accessory }
                 }
+                #if os(iOS)
+                // The waveform takes the pill's room; kept in the tree so the sheet it holds stays open.
+                .frame(width: dictating ? 0 : nil)
+                .clipped()
+                .opacity(dictating ? 0 : 1)
+                .accessibilityHidden(dictating)
+                #endif
                 .expandedOnly(!collapsed)
                 ZStack(alignment: .leading) {
-                    if let error {
-                        Text(error).font(ChatFont.meta).foregroundStyle(Racks.Tone.stopped.color).lineLimit(2)
-                    } else if let note = dictationNote {
-                        Text(note).font(ChatFont.meta).foregroundStyle(Racks.Tone.textSecondary.color).lineLimit(2)
-                    }
+                    #if os(iOS)
+                    if dictating && Dictation.shared.phase == .recording { dictationRow } else { statusLine }
+                    #else
+                    statusLine
+                    #endif
                 }
                 ZStack {
                     if let meter { meter }
@@ -279,6 +350,8 @@ public struct Composer: View {
                     #endif
                 }
                 actionButton
+                    // Neither Send nor voice mode can be used until dictation ends.
+                    .opacity(dictating && roundButton != .stop ? 0.4 : 1)
             }
         }
         .padding(.top, collapsed ? Racks.Chat.composerInset : Racks.Chat.composerTop)
@@ -301,7 +374,7 @@ public struct Composer: View {
             Button("Download") { Dictation.shared.download() }
             Button("Cancel", role: .cancel) { Dictation.shared.cancel() }
         } message: {
-            Text("Dictation turns your voice into text on this iPhone with \(Dictation.modelName), a \(Dictation.modelSize) model Wheel downloads once from \(Dictation.modelSource) into \(Dictation.modelFolder.path). Your voice never leaves the phone; only the text you send does.")
+            Text("Dictation turns your voice into text on this iPhone. Wheel downloads \(Dictation.shared.missing.joined(separator: " and ")) once, into \(Dictation.modelFolder.deletingLastPathComponent().path). Your voice never leaves the phone; only the text you send does.")
         }
         .task { if dictation != nil { Dictation.shared.prepare() } }
         #endif
@@ -320,7 +393,7 @@ public struct Composer: View {
         guard let dictation else { return nil }
         if d.owner == dictation {
             switch d.phase {
-            case .downloading(let done): return "Downloading \(Dictation.modelName), \(Int(done * 100))%"
+            case .downloading(let done): return "Downloading \(d.fetching), \(Int(done * 100))%"
             case .transcribing: return "Transcribing…"
             default: return nil
             }
@@ -343,7 +416,7 @@ public struct Composer: View {
     }
 
     private var roundButton: ComposerRoundButton? {
-        ComposerRoundButton.of(busy: busy, hasContent: hasContent, voice: voice != nil, permission: awaitingPermission)
+        ComposerRoundButton.of(busy: busy, hasContent: hasContent && !dictating, voice: voice != nil, permission: awaitingPermission)
     }
 
     /// The row's last control: Stop, Send or Voice; its 40-point slot stays empty while a permission waits.
@@ -366,7 +439,7 @@ public struct Composer: View {
         case .voice:
             Button { voice?() } label: { Image(systemName: "waveform").composerRound() }
                 .buttonStyle(.chat("composer", "Voice mode"))
-                .disabled(!enabled)
+                .disabled(!enabled || dictating)
                 .accessibilityLabel("Voice mode")
                 .accessibilityIdentifier("voice mode")
         case nil:
@@ -375,7 +448,7 @@ public struct Composer: View {
         }
     }
 
-    private var canSend: Bool { enabled && hasContent && attachmentsReady }
+    private var canSend: Bool { enabled && hasContent && attachmentsReady && !dictating }
 
     /// A hardware key in the composer's text; false leaves it to the text.
     private func take(_ key: ComposerKey) -> Bool {
@@ -420,7 +493,7 @@ public struct Composer: View {
 
     /// The one send path for Return and the button.
     private func submit() {
-        guard hasContent, attachmentsReady else { return }
+        guard hasContent, attachmentsReady, !dictating else { return }
         send()
     }
 
@@ -759,7 +832,7 @@ extension View {
     /// `fill`, hit area 44 points tall, Apple's minimum target.
     public func composerRound(fill: Racks.Tone = .surfaceRaised) -> some View {
         font(.system(size: Racks.Chat.icon, weight: .semibold))
-            .foregroundStyle(fill == .accent ? Racks.Tone.textOnAccent.color : Racks.Tone.textPrimary.color)
+            .foregroundStyle(fill == .accent || fill == .stopped ? Racks.Tone.textOnAccent.color : Racks.Tone.textPrimary.color)
             .frame(width: Racks.Chat.composerButton, height: Racks.Chat.composerButton)
             .background(fill.color, in: Circle())
             .frame(height: Racks.Space.hitTarget)
@@ -779,12 +852,11 @@ private struct DictateButton: View {
         let recording = mine && d.phase == .recording
         let busy = mine && (d.phase == .transcribing || { if case .downloading = d.phase { true } else { false } }())
         Button { d.toggle(for: owner) } label: {
-            Image(systemName: recording ? "stop.circle.fill" : "mic")
-                .composerRound()
+            Image(systemName: recording ? "stop.fill" : "mic")
+                .composerRound(fill: recording ? .stopped : .surfaceRaised)
         }
         .buttonStyle(.chat("composer", recording ? "Stop dictating" : "Dictate"))
         .accessibilityLabel(recording ? "Stop dictating" : "Dictate")
-        .foregroundStyle(recording ? Racks.Tone.stopped.color : Racks.Tone.textPrimary.color)
         .opacity(busy ? 0.4 : 1)
         .disabled(busy)
         .accessibilityIdentifier("dictate")
