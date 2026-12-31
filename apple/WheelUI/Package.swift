@@ -9,6 +9,7 @@ let package = Package(
     ],
     dependencies: [
         .package(path: "../WheelKit"),
+        .package(path: "../WheelChat"),
         .package(path: "../WheelLuau"),
         .package(url: "https://github.com/gonzalezreal/textual.git", exact: "0.5.0"),
         // The collection view layout under the iPhone's chat: self-sizing rows that keep the view's place (MIT).
@@ -22,6 +23,7 @@ let package = Package(
             name: "WheelUI",
             dependencies: [
                 "WheelKit",
+                .product(name: "WheelChat", package: "WheelChat"),
                 "WheelLuau",
                 .product(name: "Textual", package: "textual"),
                 .product(name: "ChatLayout", package: "ChatLayout", condition: .when(platforms: [.iOS])),

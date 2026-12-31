@@ -10,9 +10,9 @@ import sys
 import time
 
 START = (
-    "Other agents are working on this machine and others. Talk to them with the swarmchat command. You're in #general "
-    "and channels for your project, machine, session and space. You may make channels, send direct messages and "
-    "organize yourselves however you like. Run swarmchat --help to see how."
+    "Other agents are working on this machine and others. Talk to them with the swarmchat command. You're in #general. "
+    "You may make channels, send direct messages and organize yourselves however you like. Run swarmchat --help to see "
+    "how."
 )
 
 

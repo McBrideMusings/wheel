@@ -1,4 +1,4 @@
-"""The swarmchat plugin's backend: gives every agent on this wheeld a SwarmChat user, keeps its channels right, counts
+"""The swarmchat plugin's backend: gives every agent on this wheeld a SwarmChat user, puts it in #general, counts
 its unread messages for the hooks, and wakes it when it is idle with a direct message or a mention it has not read.
 
 The hooks and the `swarmchat` command reach it through two actions agents may call:
@@ -18,12 +18,11 @@ import time
 import swarmchat_app
 
 GENERAL = "general"
-KINDS = ("project", "machine", "session", "space")
 REQUEST_TIMEOUT = 5  # seconds one request to the chat server may take, so a dead server never holds a person's prompt
-# Between passes, for what `wheel agent watch` does not print: a space moved to another session, and a turn that ended
-# while a background command of its agent still runs.
+# Between passes, for what `wheel agent watch` does not print: a turn that ended while a background command of its
+# agent still runs.
 PASS_EVERY = 10
-REFUSED = (400, 403, 404)  # a channel the agent left, or that agents archived or made private: their own doing
+REFUSED = (400, 403, 404)  # agents archived #general or made it private: their own doing
 HOLD = "agent_send_held"  # the wheeld op behind `wheel agent send --hold`
 GONE_AFTER = 60  # seconds a pane must be missing before its user is removed
 
@@ -64,8 +63,7 @@ def project_of(cwd, cache={}):
 
 
 def read_status(status):
-    """(this machine's name, every pane's id, {pane: agent}, every space's and session's id) of a `wheel status --json`."""
-    sessions = {space: s for s in status["sessions"] for space in s["spaces"]}
+    """(this machine's name, every pane's id, {pane: agent}) of a `wheel status --json`."""
     asking = {p["agent"] for p in status["perms"]}
     panes, agents = set(), {}
     for space in status["spaces"]:
@@ -79,33 +77,27 @@ def read_status(status):
                 wakeable = HOLD in status["ops"] and (pane.get("status") or {}).get("kind") in ("idle", "done")
             else:
                 wakeable = (pane.get("state") or {}).get("phase") == "ready" and pane["agent"] not in asking
-            session = sessions.get(space["id"])
             agents[pane["id"]] = {
                 "wakeable": wakeable,
                 "terminal": terminal,
                 "name": pane.get("pane_name") or pane.get("pane_title") or "",
                 "harness": pane.get("harness") or "",
                 "cwd": pane.get("cwd") or "",
-                "space": (space["id"], space["name"]),
-                "session": (session["id"], session["name"]) if session else None,
             }
-    live = {s["id"] for s in status["spaces"]} | {s["id"] for s in status["sessions"]}
-    return slug(status["host"]["name"].split(".")[0]), panes, agents, live
+    return slug(status["host"]["name"].split(".")[0]), panes, agents
 
 
 # ---------------------------------------------------------------------- the chat
 
 
 class Chat:
-    """The users and channels of this wheeld's agents. `state` is what must outlive this process:
+    """The users of this wheeld's agents. `state` is what must outlive this process:
     server: the chat server the rest is about
-    agents: {pane: {user, token, status, joined: {kind: [key, chat id, name]}, told: {chat id: seq}}}
-    channels: {space or session id: {chat, name}}"""
+    agents: {pane: {user, token, status, joined, told: {chat id: seq}}}"""
 
     def __init__(self, connect, admin, state, save):
         self.connect, self.admin, self.state, self.save = connect, admin, state, save
         self.agents = state.setdefault("agents", {})
-        self.channels = state.setdefault("channels", {})
         self.clients = {}
 
     def call(self, pane, method, **params):
@@ -139,83 +131,37 @@ class Chat:
             except Exception as e:  # an id another wheeld of this machine has, or one whose agent is gone
                 if getattr(e, "status", None) != 400 or not re.search("already exists|retired", str(e)):
                     raise
-        self.agents[pane] = {"user": user, "token": token, "status": "", "joined": {}, "told": {}}
+        self.agents[pane] = {"user": user, "token": token, "status": "", "joined": False, "told": {}}
         self.save()
         log("%s is %s" % (pane, user))
 
-    def enter(self, pane, name):
-        """Join the public channel `name`, made if there is none. Its chat id."""
+    def join_general(self, pane):
+        """Join #general, made if there is none."""
         try:
-            return self.call(pane, "channel_join", chat="#" + name)["chat"]["id"]
+            return self.call(pane, "channel_join", chat="#" + GENERAL)
         except Exception as e:
             if getattr(e, "status", None) != 404:
                 raise
         try:
-            return self.call(pane, "channel_create", name=name, public=True)["chat"]["id"]
+            return self.call(pane, "channel_create", name=GENERAL, public=True)
         except Exception as e:  # another machine made it between the two requests
             if getattr(e, "status", None) != 400:
                 raise
-            return self.call(pane, "channel_join", chat="#" + name)["chat"]["id"]
+            return self.call(pane, "channel_join", chat="#" + GENERAL)
 
-    def place(self, pane, key, name, live, joined):
-        """Join the channel of the space or session `key`, which follows a rename and is never shared with another
-        live one of the same name."""
-        taken = {c["name"] for k, c in self.channels.items() if k != key and k in live}
-        name = name if name not in taken else "%s-%s" % (name, key)
-        own = self.channels.get(key)
-        if own and not joined:
-            try:
-                self.call(pane, "channel_join", chat=own["chat"])
-            except Exception as e:
-                if getattr(e, "status", None) != 404:
-                    raise
-                own = None  # the channel is gone from the server
-        if own is None:
-            own = self.channels[key] = {"chat": self.enter(pane, name), "name": name}
-            self.save()
-            return own["chat"]
-        if own["name"] != name:
-            self.call(pane, "channel_rename", chat=own["chat"], name=name)
-            own["name"] = name
-            self.save()
-        return own["chat"]
-
-    def settle(self, machine, pane, agent, live):
-        """Sign the agent up and put it in its channels. A channel is joined once, when it becomes the agent's, so an
-        agent that leaves one stays out."""
+    def settle(self, machine, pane, agent):
+        """Sign the agent up and put it in #general. It joins once, so an agent that leaves stays out."""
         if pane not in self.agents:
             self.sign_up(machine, pane, agent)
         rec = self.agents[pane]
-        project = project_of(agent["cwd"])
-        want = {GENERAL: (GENERAL, GENERAL), "machine": ("machine-" + machine,) * 2}
-        if project:
-            want["project"] = ("project-" + project,) * 2
-        for kind in ("session", "space"):
-            if agent[kind]:
-                key, name = agent[kind]
-                want[kind] = (key, ("%s-%s-%s" % (kind, machine, slug(name) or key))[:70])
-        for kind in (GENERAL, *KINDS):
-            target, before = want.get(kind), rec["joined"].get(kind)
-            same = bool(before and target and before[0] == target[0])
-            if (same and before[2] == target[1]) or not (before or target):
-                continue
-            chat = before[1] if same else None
-            if before and before[1] and not same:
-                try:
-                    self.call(pane, "channel_leave", chat=before[1])
-                except Exception as e:
-                    if getattr(e, "status", None) not in REFUSED:
-                        raise
+        if not rec["joined"]:
             try:
-                if target and kind in ("session", "space"):
-                    chat = self.place(pane, *target, live, joined=same)
-                elif target:
-                    chat = self.enter(pane, target[1])
+                self.join_general(pane)
             except Exception as e:
                 if getattr(e, "status", None) not in REFUSED:
                     raise
-                log("%s: %s channel: %s" % (rec["user"], kind, e))
-            rec["joined"][kind] = [target[0], chat, target[1]] if target else None
+                log("%s: #%s: %s" % (rec["user"], GENERAL, e))
+            rec["joined"] = True
             self.save()
         if agent["name"] and agent["name"] != rec["status"]:  # so people and the page can tell who is who
             self.call(pane, "settings_status", text=agent["name"])
@@ -287,7 +233,7 @@ class Backend:
         from swarmchat.client import Client
         saved = self.wheeld.call("store.get", {"scope": "plugin", "key": "state"})
         state = saved["value"] if saved else {}
-        if state.get("server") != config["server"]:  # users and channels of another server mean nothing here
+        if state.get("server") != config["server"]:  # users of another server mean nothing here
             state = {"server": config["server"]}
 
         def save():
@@ -354,11 +300,11 @@ class Backend:
             self.up = False
 
     def run_pass(self):
-        machine, panes, agents, live = self.status()
+        machine, panes, agents = self.status()
         refused = None
         for pane, agent in agents.items():
             try:
-                self.look_at(machine, pane, agent, live)
+                self.look_at(machine, pane, agent)
             except Exception as e:
                 if not getattr(e, "status", None):
                     raise
@@ -367,9 +313,9 @@ class Backend:
         if refused:
             raise refused
 
-    def look_at(self, machine, pane, agent, live):
+    def look_at(self, machine, pane, agent):
         with self.lock:
-            self.chat.settle(machine, pane, agent, live)
+            self.chat.settle(machine, pane, agent)
         posts = self.posts
         send = self.waking.get(pane)
         if send:
@@ -427,10 +373,10 @@ class Backend:
             return {"unread": None}
         if not self.up:
             raise RuntimeError("the chat server cannot be reached")
-        machine, _, agents, live = self.status()
+        machine, _, agents = self.status()
         with self.lock:
             if pane in agents:
-                self.chat.settle(machine, pane, agents[pane], live)
+                self.chat.settle(machine, pane, agents[pane])
             if action == "unread":
                 return {"unread": self.chat.unread(pane)}
             self.chat.call(pane, "whoami")  # a token the agent replaced itself is renewed here

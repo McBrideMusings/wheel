@@ -8,6 +8,7 @@ uniffi::setup_scaffolding!();
 pub mod accounts;
 pub mod agents;
 pub mod chart;
+pub mod composer;
 pub mod edits;
 pub mod fences;
 pub mod icons;
