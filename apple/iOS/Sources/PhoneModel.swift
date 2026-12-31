@@ -1672,7 +1672,9 @@ final class PhoneModel {
             chat.error = "A file is still uploading or failed; your message is still in the box."
             return
         }
-        let text = composerMessage(typed: typed, paths: paths)
+        let expanded = PaneChipDrafts.shared.expanded(typed)
+        if expanded != typed { Log.info("send to \(chat.name): pane chips expanded, \(expanded.count - typed.count) chars added") }
+        let text = composerMessage(typed: expanded, paths: paths)
         guard !text.isEmpty, deliver(chat, text, attachments: paths.count, unsent: "Not connected to the Mac; your message is still in the box.") else { return }
         chat.draft = ""
         tray?.sent()

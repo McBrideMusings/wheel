@@ -39,6 +39,8 @@ public struct Composer: View {
     var harness: String?
     var skills: [SkillInfo] = []
     var commands: Set<String>?
+    /// The panes `@` offers; nil opens no `@` list.
+    var mentions: PaneMentions?
     /// Whether a turn is running. With nothing typed, the send button becomes Stop and Escape stops
     /// the turn; with a draft, send queues the message behind the turn.
     var busy = false
@@ -81,6 +83,7 @@ public struct Composer: View {
         harness: String? = nil,
         skills: [SkillInfo] = [],
         commands: Set<String>? = nil,
+        mentions: PaneMentions? = nil,
         busy: Bool = false,
         stop: @escaping () -> Void = {},
         sendNow: @escaping () -> Void = {},
@@ -105,6 +108,7 @@ public struct Composer: View {
         self.harness = harness
         self.skills = skills
         self.commands = commands
+        self.mentions = mentions
         self.placeholder = placeholder
         self._draft = draft
         self.error = error
@@ -140,6 +144,13 @@ public struct Composer: View {
         return commandMatches(harness: harness, draft: draft,
                               skills: skills.map { Command(name: $0.name, description: $0.description) },
                               acceptedNames: commands.map(Array.init))
+    }
+
+    /// The panes the draft's `@` words match, best first (empty rows for "No match"); nil while no list is open.
+    private var mentioned: (panes: [PaneEntry], rows: [MentionRow])? {
+        guard let mentions, dismissedDraft != draft, mentionTyped(draft: draft) else { return nil }
+        let panes = mentions.panes()
+        return mentionList(draft: draft, panes: panes, hereServer: mentions.server, hereSpace: mentions.space).map { (panes, $0) }
     }
 
     #if os(iOS)
@@ -243,9 +254,29 @@ public struct Composer: View {
     public var body: some View {
         VStack(alignment: .leading, spacing: Racks.Space.gapLarge) {
             let matches = matches
-            if !matches.isEmpty, let prefix = harness.flatMap({ commandPrefix(harness: $0) }) {
-                SkillList(matches: matches, prefix: prefix, highlighted: min(highlighted, matches.count - 1)) { accept($0) }
-                    .onAppear { UILog.info("composer: command list open harness=\(harness ?? "-") matches=\(matches.count)") }
+            if let mentions, let found = mentioned {
+                if found.rows.isEmpty {
+                    Text("No match").font(ChatFont.body).foregroundStyle(.secondary).padding(.horizontal, 6)
+                        .accessibilityIdentifier("mention none")
+                } else {
+                    PickList(ids: found.rows.map { "mention \(found.panes[Int($0.index)].serverId)/\(found.panes[Int($0.index)].pane)" },
+                             highlighted: min(highlighted, found.rows.count - 1), hint: "Mention this pane",
+                             pick: { mention(found.panes[Int(found.rows[$0].index)]) }) { index in
+                        MentionRowView(mentions: mentions, entry: found.panes[Int(found.rows[index].index)], row: found.rows[index])
+                    }
+                    .onAppear { UILog.info("composer: mention list open matches=\(found.rows.count)") }
+                }
+            } else if !matches.isEmpty, let prefix = harness.flatMap({ commandPrefix(harness: $0) }) {
+                PickList(ids: matches.map { "command \($0.name)" }, highlighted: min(highlighted, matches.count - 1),
+                         hint: "Insert this skill", pick: { accept(matches[$0]) }) { index in
+                    HStack(spacing: 8) {
+                        Text("\(prefix)\(matches[index].name)").font(ChatFont.body).fontWeight(.medium)
+                            .lineLimit(1).truncationMode(.middle).layoutPriority(1)
+                        Text(matches[index].description).font(ChatFont.meta).foregroundStyle(.secondary).lineLimit(1)
+                        Spacer(minLength: 0)
+                    }
+                }
+                .onAppear { UILog.info("composer: command list open harness=\(harness ?? "-") matches=\(matches.count)") }
             }
             if !attachments.isEmpty {
                 AttachmentChips(attachments: attachments, remove: removeAttachment, retry: retryAttachment)
@@ -373,6 +404,9 @@ public struct Composer: View {
         .contentShape(Rectangle())
         .onTapGesture { takeKeyboard() }
         .modifier(AttachDrops(attach: attach))
+        .onChange(of: draft, initial: true) {
+            if let mentions, let collapsed = PaneChipDrafts.shared.collapse(draft, mentions: mentions) { draft = collapsed }
+        }
         .animation(.snappy(duration: 0.2), value: collapsed)
         #if os(iOS)
         .onChange(of: Dictation.shared.heard) { _, heard in
@@ -461,7 +495,13 @@ public struct Composer: View {
 
     /// A hardware key in the composer's text; false leaves it to the text.
     private func take(_ key: ComposerKey) -> Bool {
-        let count = matches.count
+        let found = mentioned
+        let count = found.map { $0.rows.count } ?? matches.count
+        // While the `@` list shows panes, Tab and Return take the highlighted one; Return never sends.
+        if let found, !found.rows.isEmpty, key == .tab || key == .enter {
+            mention(found.panes[Int(found.rows[min(highlighted, found.rows.count - 1)].index)])
+            return true
+        }
         switch key {
         case .down:
             guard count > 0 else { return false }
@@ -476,7 +516,8 @@ public struct Composer: View {
         case .tab:
             return acceptHighlighted() == .handled
         case .escape:
-            if count > 0 {
+            // The `@` list is open with no match too: Esc shuts it before it reaches the turn.
+            if count > 0 || found != nil {
                 dismissedDraft = draft
                 return true
             }
@@ -515,6 +556,14 @@ public struct Composer: View {
         return .handled
     }
 
+    /// `pane` replaces the `@` words as a chip.
+    private func mention(_ pane: PaneEntry) {
+        guard let mentions else { return }
+        let tag = PaneChipDrafts.shared.add(pane.chip, kind: pane.kind, server: mentions.server, tile: mentions.image(pane))
+        UILog.info("composer: mention \(pane.serverName)/\(pane.pane)")
+        draft = mentionAccepted(draft: draft, tag: tag)
+    }
+
     private func accept(_ command: Command) {
         guard let harness else { return }
         UILog.info("composer: command \(command.name)")
@@ -540,51 +589,48 @@ public enum ComposerRoundButton: Equatable, Sendable {
     }
 }
 
-/// The skills a typed prefix matches, best first, with the highlighted one shaded. A click picks
-/// a row; the keys are the composer's.
-private struct SkillList: View {
-    let matches: [Command]
-    let prefix: String
+/// The list over the composer's text (skills, or panes for `@`), best first, with the highlighted row
+/// shaded. A click picks a row; the keys are the composer's.
+private struct PickList<Row: View>: View {
+    /// Each row's accessibility identifier, in order.
+    let ids: [String]
     let highlighted: Int
-    let pick: (Command) -> Void
+    let hint: String
+    let pick: (Int) -> Void
+    @ViewBuilder let row: (Int) -> Row
 
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    ForEach(Array(matches.enumerated()), id: \.element.name) { index, skill in
-                        HStack(spacing: 8) {
-                            Text("\(prefix)\(skill.name)").font(ChatFont.body).fontWeight(.medium)
-                                .lineLimit(1).truncationMode(.middle).layoutPriority(1)
-                            Text(skill.description).font(ChatFont.meta).foregroundStyle(.secondary).lineLimit(1)
-                            Spacer(minLength: 0)
-                        }
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 3)
-                        #if os(iOS)
-                        .frame(maxWidth: .infinity, minHeight: Racks.Space.hitTarget, alignment: .leading)
-                        #else
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        #endif
-                        .background(index == highlighted ? Color.accentColor.opacity(0.18) : .clear, in: RoundedRectangle(cornerRadius: 5))
-                        .contentShape(Rectangle())
-                        .onTapGesture { pick(skill) }
-                        .chatControl("skill", "Insert this skill")
-                        .accessibilityElement(children: .combine)
-                        .accessibilityAddTraits(.isButton)
-                        .accessibilityIdentifier("command \(skill.name)")
-                        .id(skill.name)
+                    ForEach(Array(ids.enumerated()), id: \.element) { index, id in
+                        row(index)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 3)
+                            #if os(iOS)
+                            .frame(maxWidth: .infinity, minHeight: Racks.Space.hitTarget, alignment: .leading)
+                            #else
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            #endif
+                            .background(index == highlighted ? Color.accentColor.opacity(0.18) : .clear, in: RoundedRectangle(cornerRadius: 5))
+                            .contentShape(Rectangle())
+                            .onTapGesture { pick(index) }
+                            .chatControl("skill", hint)
+                            .accessibilityElement(children: .combine)
+                            .accessibilityAddTraits(.isButton)
+                            .accessibilityIdentifier(id)
+                            .id(id)
                     }
                 }
             }
             .frame(maxHeight: 150)
             .fixedSize(horizontal: false, vertical: true)
             // A new set of matches starts at its best one, wherever the last was scrolled to.
-            .onChange(of: matches.map(\.name)) { _, names in
-                if let first = names.first { proxy.scrollTo(first, anchor: .top) }
+            .onChange(of: ids) { _, ids in
+                if let first = ids.first { proxy.scrollTo(first, anchor: .top) }
             }
             .onChange(of: highlighted) { _, now in
-                if matches.indices.contains(now) { proxy.scrollTo(matches[now].name) }
+                if ids.indices.contains(now) { proxy.scrollTo(ids[now]) }
             }
         }
     }

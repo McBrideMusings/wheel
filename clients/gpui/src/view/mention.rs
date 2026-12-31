@@ -7,6 +7,7 @@ use wheel_gpui_core::markdown::Text;
 use crate::view::link_chip;
 use crate::link_chips;
 use crate::pane_mention::{self, Candidate};
+use wheel_chat::mention::Run;
 use crate::view::title::{TileArt, tile_div};
 use crate::composer::Picker;
 use gpui::{Hsla, ImageSource, KeyDownEvent, img};
@@ -18,8 +19,6 @@ const ROW: f32 = 24.;
 /// What a row's dim line adds to its height.
 const DIM: f32 = 12.;
 const ROWS: usize = 7;
-/// The most panes ranked into the list.
-const MOST: usize = 50;
 const TILE: f32 = 14.;
 
 /// The room the list takes for `count` rows (the "No match" row for none), zero while shut.
@@ -66,7 +65,7 @@ impl Client {
         }
         let all = crate::directory::panes();
         let here = (self.endpoint.server(), self.space_id.as_deref().unwrap_or(""));
-        let rows: Vec<Candidate> = pane_mention::rank(query, &all, here).into_iter().take(MOST).map(|i| all[i].clone()).collect();
+        let rows: Vec<Candidate> = pane_mention::rank(query, &all, here).into_iter().take(pane_mention::MOST).map(|i| all[i].clone()).collect();
         let at = picker.highlighted(rows.len());
         Some((rows, at))
     }
@@ -76,7 +75,7 @@ impl Client {
     /// the key to the rest, so `@README` typed out and sent goes as typed.
     pub(super) fn mention_key(&mut self, agent: &str, e: &KeyDownEvent) -> bool {
         let k = &e.keystroke;
-        let Some((rows, at)) = self.mention_matches(agent).filter(|(rows, _)| !rows.is_empty()) else { return false };
+        let Some((rows, at)) = self.mention_matches(agent).filter(|(rows, _)| !rows.is_empty() || k.key == "escape") else { return false };
         let draft = self.drafts.get(&self.keys.of(agent)).cloned().unwrap_or_default();
         let picker = self.pickers.entry(self.keys.of(agent)).or_default();
         match k.key.as_str() {
@@ -122,17 +121,15 @@ impl Client {
             let a = agent.to_owned();
             let group = groups.iter().find(|g| g.key == c.server_key);
             let machine = many.then(|| group.and_then(|g| self.symbol(g.icon(), 12., crate::racks::TEXT_SECONDARY))).flatten();
-            let dim = pane_mention::dim_line(c, query);
+            let row = wheel_chat::mention::row(i as u32, &c.entry, query);
+            let dim = row.dim;
             let mut name = div().flex().items_center().text_color(rgb(crate::racks::TEXT_PRIMARY));
-            for (text, hit) in pane_mention::marked(&c.name, query) {
+            for Run { text, hit } in row.name {
                 name = name.child(div().when(hit, |d| d.text_color(rgb(crate::racks::ACCENT)).font_weight(FontWeight::SEMIBOLD)).child(text));
             }
             let mut place = div().flex().items_center();
-            for (n, part) in [c.space_name.as_str(), c.session_name.as_str()].into_iter().filter(|p| !p.is_empty()).enumerate() {
-                place = place.when(n > 0, |d| d.child(" - "));
-                for (text, hit) in pane_mention::marked(part, query) {
-                    place = place.child(div().when(hit, |d| d.text_color(rgb(crate::racks::ACCENT)).font_weight(FontWeight::SEMIBOLD)).child(text));
-                }
+            for Run { text, hit } in row.place {
+                place = place.child(div().when(hit, |d| d.text_color(rgb(crate::racks::ACCENT)).font_weight(FontWeight::SEMIBOLD)).child(text));
             }
             list = list.child(div().relative().h(px(if dim.is_some() { ROW + DIM } else { ROW })).flex().items_center().gap_2().px_2().rounded_sm().cursor_pointer().overflow_hidden().whitespace_nowrap()
                 .when(i == at, |d| d.bg(rgb(crate::racks::SURFACE_RAISED)))

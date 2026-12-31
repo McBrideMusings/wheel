@@ -4,118 +4,31 @@
 //! as wide as what is painted over it. The tag has a link tag's edges (`link_chips::ranges`);
 //! `Chips` maps it to the pane, and `expand` writes `[pane <server>/<pane>]` and the block.
 use crate::header;
-use crate::pane_search::{self, Field, Subject};
+use wheel_chat::mention;
+pub use wheel_chat::mention::{MOST, PaneEntry, accepted, dim_line, marked, query};
 use std::{cell::RefCell, collections::HashMap, ops::Range};
-use wheel_proto::pane_ref::{PaneRef, TAG};
+use wheel_proto::pane_ref::PaneRef;
 
 pub use wheel_chat::pane_chips::{NBSP, chip_tag};
-use wheel_chat::pane_chips::{MessagePiece, is_block_line};
+use wheel_chat::pane_chips::MessagePiece;
 
-/// One pane the picker can offer, on one server.
+/// One pane the picker can offer, with the tile the Mac draws for it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Candidate {
-    /// `local`, or a paired server's id (`Endpoint::server`).
-    pub server_key: String,
-    pub server_id: String,
-    pub server_name: String,
-    pub space_id: String,
-    pub space_name: String,
-    /// The named group of spaces the pane's space is in (ADR-0021).
-    pub session_name: String,
-    /// Where the pane's space sits in the sidebar (`Subject::order`).
-    pub order: usize,
-    pub pane: String,
-    pub name: String,
-    pub kind: String,
-    pub agent: Option<String>,
-    pub program: String,
-    pub folder: String,
+    pub entry: PaneEntry,
     pub tile: header::Tile,
 }
 
-impl Candidate {
-    /// What names the pane to a program: its id, its agent's id, the program it runs.
-    fn ids(&self) -> [&str; 3] {
-        [&self.pane, self.agent.as_deref().unwrap_or(""), &self.program]
-    }
-
-    fn subject<'a>(&'a self, ids: &'a [&'a str], here: bool) -> Subject<'a> {
-        Subject { pane_name: &self.name, space_name: &self.space_name, session_name: &self.session_name, machine: &self.server_name, folder: &self.folder, ids, here, order: self.order, active_ms: 0 }
-    }
-
-    pub fn reference(&self) -> PaneRef {
-        PaneRef { server_name: self.server_name.clone(), server_id: self.server_id.clone(), pane: self.pane.clone(), agent: self.agent.clone(), name: self.name.clone() }
+impl std::ops::Deref for Candidate {
+    type Target = PaneEntry;
+    fn deref(&self) -> &PaneEntry {
+        &self.entry
     }
 }
 
-/// The text after the `@` that starts a mention at the draft's end: an `@` that opens the draft
-/// or follows whitespace, then anything but a line break or a leading space. The words may hold
-/// spaces. None when the draft ends in no such mention.
-pub fn query(draft: &str) -> Option<&str> {
-    let at = draft.rmatch_indices('@').map(|(i, _)| i).find(|&i| draft[..i].chars().next_back().is_none_or(char::is_whitespace))?;
-    let rest = &draft[at + 1..];
-    (!rest.contains('\n') && !rest.starts_with(char::is_whitespace) && rest.chars().count() <= 60).then_some(rest)
-}
-
-/// The indexes into `all` that `query` keeps, best first, by `pane_search::rank`: this space's
-/// panes, then the other spaces in sidebar order, and inside a space a pane whose own name holds
-/// the words before one that matches only through another field. A bare `@` lists only this
-/// space's panes, agents first; another space's pane lists once a word is typed. `here` is the agent's server key and space.
+/// `wheel_chat::mention::rank` over the Mac's candidates.
 pub fn rank(query: &str, all: &[Candidate], here: (&str, &str)) -> Vec<usize> {
-    let query = query.trim();
-    let local = |c: &Candidate| c.server_key == here.0 && c.space_id == here.1;
-    if query.is_empty() {
-        let mut kept: Vec<usize> = (0..all.len()).filter(|&i| local(&all[i])).collect();
-        kept.sort_by_key(|&i| (all[i].agent.is_none(), i));
-        return kept;
-    }
-    let ids: Vec<[&str; 3]> = all.iter().map(Candidate::ids).collect();
-    let subjects: Vec<Subject> = all.iter().zip(&ids).map(|(c, ids)| c.subject(ids, local(c))).collect();
-    pane_search::rank(&subjects, query).into_iter().map(|h| h.index).collect()
-}
-
-/// The dim line under a row whose words matched only the pane's folder or one of its ids: the
-/// text that matched. None when the name, space, session or machine matched, which the row shows.
-pub fn dim_line(c: &Candidate, query: &str) -> Option<String> {
-    let ids = c.ids();
-    let subject = c.subject(&ids, false);
-    match pane_search::matched(&subject, query)? {
-        Field::Folder => Some(c.folder.clone()),
-        Field::Id => {
-            let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
-            ids.iter().find(|id| words.iter().any(|w| id.to_lowercase().contains(w))).map(|id| id.to_string())
-        }
-        _ => None,
-    }
-}
-
-/// `text` cut into runs, each marked when it lies inside an occurrence of one of the query's
-/// words (case ignored): what the list draws highlighted.
-pub fn marked(text: &str, query: &str) -> Vec<(String, bool)> {
-    let chars: Vec<char> = text.chars().collect();
-    let lower: Vec<char> = text.to_lowercase().chars().collect();
-    let mut hit = vec![false; chars.len()];
-    if lower.len() == chars.len() {
-        for word in query.split_whitespace() {
-            let w: Vec<char> = word.to_lowercase().chars().collect();
-            if w.is_empty() || w.len() > lower.len() {
-                continue;
-            }
-            for at in 0..=lower.len() - w.len() {
-                if lower[at..at + w.len()] == w[..] {
-                    hit[at..at + w.len()].iter_mut().for_each(|h| *h = true);
-                }
-            }
-        }
-    }
-    let mut out: Vec<(String, bool)> = vec![];
-    for (c, h) in chars.into_iter().zip(hit) {
-        match out.last_mut() {
-            Some((run, m)) if *m == h => run.push(c),
-            _ => out.push((c.to_string(), h)),
-        }
-    }
-    out
+    mention::rank(query, &all.iter().map(|c| &c.entry).collect::<Vec<_>>(), here)
 }
 
 /// After an edit turned `old` into `new` by deleting text, the rest of a chip the deletion cut
@@ -137,12 +50,6 @@ pub fn leftover(old: &str, new: &str) -> Option<Range<usize>> {
     let chip = crate::link_chips::ranges(old).into_iter().find(|r| r.start < cut_end && r.end > p)?;
     let range = chip.start.min(p)..p + chip.end.saturating_sub(cut_end);
     (!range.is_empty()).then_some(range)
-}
-
-/// `draft` with the mention at its end (`@` and what follows) replaced by `tag` and a space.
-pub fn accepted(draft: &str, tag: &str) -> String {
-    let rest = query(draft).map_or(0, |q| q.len() + 1);
-    format!("{}{tag} ", &draft[..draft.len() - rest])
 }
 
 /// The chip that ends exactly at byte `cursor`, which a Backspace there removes whole.
@@ -234,85 +141,18 @@ impl Chips {
         crate::link_chips::ranges(draft).into_iter().filter_map(|range| self.get(&draft[range])).map(|r| chip_tag(&r).replace(NBSP, " ")).collect()
     }
 
-    /// `text` with each pasted reference block (the `wheel-pane:` line and the command lines
-    /// after it) as its chip: over each `[pane <server>/<pane>]` the text names it by, as a copied
-    /// chip does, else in the block's place. None when it holds no block.
+    /// `text` with each pasted reference block as its chip (`wheel_chat::mention::collapse`).
     pub fn collapse(&self, text: &str, here: &str) -> Option<String> {
-        if !text.contains(TAG) {
-            return None;
-        }
-        let lines: Vec<&str> = text.split('\n').collect();
-        let mut out: Vec<String> = vec![];
-        // Each block: the line it began on, and its pane and words.
-        let mut blocks = vec![];
-        let mut i = 0;
-        while i < lines.len() {
-            // The block's tag line may follow text on the same line (a paste after "see ").
-            let at = lines[i].find(TAG).filter(|&at| lines[i][..at].is_empty() || lines[i][..at].ends_with(char::is_whitespace));
-            let tag = at.and_then(|at| PaneRef::parse_tag(&lines[i][at..]).map(|r| (r, lines[i][..at].to_owned())));
-            if let Some((r, before)) = tag {
-                let mut j = i + 1;
-                while j < lines.len() && is_block_line(lines[j].trim_start()) {
-                    j += 1;
-                }
-                let first = &lines[i][before.len()..];
-                let block = std::iter::once(first).chain(lines[i + 1..j].iter().copied()).map(str::trim).collect::<Vec<_>>().join("\n");
-                blocks.push((out.len(), r, block));
-                out.push(before);
-                i = j;
-            } else {
-                out.push(lines[i].to_owned());
-                i += 1;
-            }
-        }
-        let mut emptied = vec![];
-        for (line, r, block) in &blocks {
-            let chip = self.add(r, block.clone(), &r.name, machine(r, here));
-            let sent = chip_tag(r).replace(NBSP, " ");
-            if out.iter().any(|l| l.contains(&sent) || l.contains(&chip)) {
-                out.iter_mut().for_each(|l| *l = l.replace(&sent, &chip));
-                if out[*line].is_empty() {
-                    emptied.push(*line);
-                }
-            } else {
-                // The chip takes the block's place in its line, and a space after it.
-                out[*line] = format!("{}{chip} ", out[*line]);
-            }
-        }
-        for line in emptied.into_iter().rev() {
-            out.remove(line);
-            // The blank line that set the block off from the message goes with it.
-            if line > 0 && out[line - 1].is_empty() {
-                out.remove(line - 1);
-            }
-        }
-        (!blocks.is_empty()).then(|| out.join("\n"))
+        mention::collapse(text, |r, block| self.add(r, block, &r.name, machine(r, here)))
     }
 
-    /// The message the agent receives: each known chip as its short tag with plain spaces, then
-    /// each distinct pane's block once, in the order the panes first appear.
+    /// The message the agent receives (`wheel_chat::mention::assemble`), from each chip this draft holds.
     pub fn expand(&self, draft: &str) -> String {
-        let mut text = String::new();
-        let mut blocks: Vec<&str> = vec![];
-        let mut seen: Vec<String> = vec![];
-        let mut at = 0;
         let tags = self.0.borrow();
-        for range in crate::link_chips::ranges(draft) {
-            let Some((r, block)) = tags.get(&draft[range.clone()]) else { continue };
-            let sent = chip_tag(r).replace(NBSP, " ");
-            text.push_str(&draft[at..range.start]);
-            text.push_str(&sent);
-            at = range.end;
-            if !seen.contains(&sent) {
-                seen.push(sent);
-                blocks.push(block);
-            }
-        }
-        text.push_str(&draft[at..]);
-        if blocks.is_empty() {
-            return text;
-        }
-        format!("{}\n\n{}", text.trim_end(), blocks.join("\n\n"))
+        mention::assemble(draft, crate::link_chips::ranges(draft).into_iter().filter_map(|range| {
+            let (r, block) = tags.get(&draft[range.clone()])?;
+            Some((range, r.clone(), block.clone()))
+        }))
     }
 }
 
@@ -321,11 +161,11 @@ mod tests {
     use super::*;
 
     fn cand(server: &str, space: &str, pane: &str, name: &str, agent: Option<&str>) -> Candidate {
-        Candidate {
+        Candidate { tile: header::kind_tile("terminal", None), entry: PaneEntry {
             server_key: server.into(), server_id: format!("{server}-id"), server_name: server.into(), space_id: space.into(), space_name: space.into(), session_name: "Main".into(), order: 0,
             pane: pane.into(), name: name.into(), kind: if agent.is_some() { "agent" } else { "terminal" }.into(), agent: agent.map(Into::into),
-            program: String::new(), folder: "/work".into(), tile: header::kind_tile("terminal", None),
-        }
+            program: String::new(), folder: "/work".into(),
+        } }
     }
 
     fn t(s: &str) -> Piece {
@@ -380,8 +220,8 @@ mod tests {
         let mut a = cand("dev", "wheel", "p1", "composer", None);
         let mut b = cand("dev", "other", "p2", "wheel gpui", None);
         let c = cand("dev", "wheel", "p3", "links", None);
-        a.session_name = "dusky-canyon".into();
-        b.session_name = "Main".into();
+        a.entry.session_name = "dusky-canyon".into();
+        b.entry.session_name = "Main".into();
         let all = vec![a, b, c];
         assert_eq!(rank("wheel", &all, ("dev", "wheel")), [0, 2, 1], "this space's panes by name, then the pane named wheel in another space");
         assert_eq!(rank("dusky", &all, ("dev", "wheel")), [0], "the session's name is searched");
@@ -390,7 +230,7 @@ mod tests {
     #[test]
     fn a_folder_or_id_match_gets_a_dim_line_naming_it() {
         let mut c = cand("dev", "wheel", "p31906", "search rows", Some("w9"));
-        c.program = "claude".into();
+        c.entry.program = "claude".into();
         assert_eq!(dim_line(&c, "search"), None, "the name matched; the row shows it");
         assert_eq!(dim_line(&c, "work"), Some("/work".into()));
         assert_eq!(dim_line(&c, "p31906"), Some("p31906".into()));

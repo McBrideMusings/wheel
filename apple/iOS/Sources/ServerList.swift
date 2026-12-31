@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import SwiftUI
+import WheelChat
 import WheelKit
 import WheelUI
 
@@ -284,6 +285,66 @@ final class ServerList {
     }
 
     private static let shownKey = "shownServer"
+
+    /// Every pane of every connected server, as the composer's `@` list offers them: by server, then
+    /// in sidebar order.
+    func paneEntries() -> [PaneEntry] {
+        servers.filter(\.isConnected).enumerated().flatMap { n, model -> [PaneEntry] in
+            guard let id = model.serverId else { return [] }
+            let sidebar = model.sessions.flatMap(\.spaces)
+            return model.spaces.flatMap { space in
+                space.allPanes.map { pane in
+                    let agent: String?
+                    let program: String
+                    switch pane.kind {
+                    case let .agent(name, harness, _): (agent, program) = (name, harness)
+                    case let .terminal(_, running): (agent, program) = (nil, space.panePrograms[pane.id] ?? running?.name ?? "")
+                    default: (agent, program) = (nil, "")
+                    }
+                    let at = sidebar.firstIndex(of: space.id).map(UInt64.init) ?? .max
+                    return PaneEntry(serverKey: id, serverId: id, serverName: model.serverName, spaceId: space.id, spaceName: space.name,
+                                     sessionName: model.sessions.session(of: space.id)?.name ?? "", order: mentionOrder(server: UInt64(n), at: at),
+                                     pane: pane.id, name: space.paneNames[pane.id].map(LinkPreviews.shared.named)
+                                         ?? Self.label(pane.kind, folder: space.dir(of: pane.id))
+                                         ?? model.pageName(pane.id, in: space), kind: pane.kind.name, agent: agent,
+                                     program: program, folder: space.dir(of: pane.id))
+                }
+            }
+        }
+    }
+
+    /// What an unnamed pane is listed and found by, as the Mac labels it (`layout::Leaf::label`);
+    /// nil where the phone's own name for the kind reads better.
+    private static func label(_ kind: PaneKind, folder: String) -> String? {
+        if let plugin = kind.plugin { return "\(plugin.plugin)/\(plugin.pane)" }
+        if let files = kind.files { return files.file ?? files.root }
+        switch kind {
+        case .terminal: return folder.isEmpty ? nil : folder
+        case let .web(artifact): return artifact.name
+        case let .browser(url): return url.isEmpty ? nil : url
+        default: return nil
+        }
+    }
+
+    /// The `@` list for the composer of `pane` on `model`.
+    func mentions(on model: PhoneModel, pane: String) -> PaneMentions {
+        PaneMentions(
+            panes: { self.paneEntries() },
+            server: model.serverId ?? "",
+            space: model.spaces.first { $0.allPanes.contains { $0.id == pane } }?.id ?? "",
+            tile: { entry, side in
+                let owner = self.servers.first { $0.serverId == entry.serverId }
+                let kind = owner?.spaces.lazy.flatMap(\.allPanes).first { $0.id == entry.pane }?.kind ?? .empty
+                return AnyView(PaneTile(kind).image(size: side).accessibilityHidden(true))
+            },
+            mark: several ? { entry in
+                AnyView(Group {
+                    if let owner = self.servers.first(where: { $0.serverId == entry.serverId }) {
+                        ServerMark(model: owner, named: false).font(.caption)
+                    }
+                })
+            } : nil)
+    }
 }
 
 /// A server is its model: home keys it by the model's identity.

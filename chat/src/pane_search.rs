@@ -129,7 +129,7 @@ mod tests {
 
     #[test]
     fn the_shared_fixture_ranks_as_written() {
-        let fixture: Fixture = serde_json::from_str(include_str!("../../../shared/pane-search-ranker.json")).unwrap();
+        let fixture: Fixture = serde_json::from_str(include_str!("../../clients/shared/pane-search-ranker.json")).unwrap();
         for case in &fixture.cases {
             assert_eq!(run(&fixture, &case.query), case.expect, "query {:?}", case.query);
         }
@@ -137,7 +137,7 @@ mod tests {
 
     #[test]
     fn an_empty_query_keeps_nothing() {
-        let fixture: Fixture = serde_json::from_str(include_str!("../../../shared/pane-search-ranker.json")).unwrap();
+        let fixture: Fixture = serde_json::from_str(include_str!("../../clients/shared/pane-search-ranker.json")).unwrap();
         assert!(run(&fixture, "  ").is_empty());
     }
 
