@@ -7,6 +7,7 @@ use wheel_gpui_core::markdown::Text;
 use crate::view::link_chip;
 use crate::link_chips;
 use crate::pane_mention::{self, Candidate};
+use wheel_chat::mention::Run;
 use crate::view::title::{TileArt, tile_div};
 use crate::composer::Picker;
 use gpui::{Hsla, ImageSource, KeyDownEvent, img};
@@ -120,17 +121,15 @@ impl Client {
             let a = agent.to_owned();
             let group = groups.iter().find(|g| g.key == c.server_key);
             let machine = many.then(|| group.and_then(|g| self.symbol(g.icon(), 12., crate::racks::TEXT_SECONDARY))).flatten();
-            let dim = pane_mention::dim_line(c, query);
+            let row = wheel_chat::mention::row(i as u32, &c.entry, query);
+            let dim = row.dim;
             let mut name = div().flex().items_center().text_color(rgb(crate::racks::TEXT_PRIMARY));
-            for (text, hit) in pane_mention::marked(&c.name, query) {
+            for Run { text, hit } in row.name {
                 name = name.child(div().when(hit, |d| d.text_color(rgb(crate::racks::ACCENT)).font_weight(FontWeight::SEMIBOLD)).child(text));
             }
             let mut place = div().flex().items_center();
-            for (n, part) in [c.space_name.as_str(), c.session_name.as_str()].into_iter().filter(|p| !p.is_empty()).enumerate() {
-                place = place.when(n > 0, |d| d.child(" - "));
-                for (text, hit) in pane_mention::marked(part, query) {
-                    place = place.child(div().when(hit, |d| d.text_color(rgb(crate::racks::ACCENT)).font_weight(FontWeight::SEMIBOLD)).child(text));
-                }
+            for Run { text, hit } in row.place {
+                place = place.child(div().when(hit, |d| d.text_color(rgb(crate::racks::ACCENT)).font_weight(FontWeight::SEMIBOLD)).child(text));
             }
             list = list.child(div().relative().h(px(if dim.is_some() { ROW + DIM } else { ROW })).flex().items_center().gap_2().px_2().rounded_sm().cursor_pointer().overflow_hidden().whitespace_nowrap()
                 .when(i == at, |d| d.bg(rgb(crate::racks::SURFACE_RAISED)))

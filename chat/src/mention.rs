@@ -9,6 +9,16 @@ use wheel_proto::pane_ref::{PaneRef, TAG};
 /// The most panes ranked into the list.
 pub const MOST: usize = 50;
 
+const SPACES_PER_SERVER: u64 = 100_000;
+
+/// `PaneEntry::order` across servers: the sidebar lists one server's spaces before the next's, so
+/// `server` leads and `at`, the space's place in its own server's sidebar, follows. A space the
+/// sidebar does not list goes last on its server.
+#[uniffi::export]
+pub fn mention_order(server: u64, at: u64) -> u64 {
+    server * SPACES_PER_SERVER + at.min(SPACES_PER_SERVER - 1)
+}
+
 /// One pane the list can offer, on one server.
 #[derive(Clone, Debug, Default, PartialEq, uniffi::Record)]
 pub struct PaneEntry {
@@ -142,23 +152,25 @@ fn runs(text: &str, query: &str) -> Vec<Run> {
     marked(text, query).into_iter().map(|(text, hit)| Run { text, hit }).collect()
 }
 
+/// The words the row for `c`, the pane at `index`, draws under `query`.
+pub fn row(index: u32, c: &PaneEntry, query: &str) -> MentionRow {
+    let mut place = vec![];
+    for (n, part) in [c.space_name.as_str(), c.session_name.as_str()].into_iter().filter(|p| !p.is_empty()).enumerate() {
+        if n > 0 {
+            place.push(Run { text: " - ".into(), hit: false });
+        }
+        place.extend(runs(part, query));
+    }
+    MentionRow { index, name: runs(&c.name, query), place, dim: dim_line(c, query) }
+}
+
 /// The list `draft` opens for an agent in `here_space` on `here_server`, best first (empty for "No
 /// match"); None while the draft ends in no `@` words.
 #[uniffi::export]
 pub fn mention_list(draft: String, panes: Vec<PaneEntry>, here_server: String, here_space: String) -> Option<Vec<MentionRow>> {
     let query = query(&draft)?;
     let all: Vec<&PaneEntry> = panes.iter().collect();
-    Some(rank(query, &all, (&here_server, &here_space)).into_iter().take(MOST).map(|i| {
-        let c = all[i];
-        let mut place = vec![];
-        for (n, part) in [c.space_name.as_str(), c.session_name.as_str()].into_iter().filter(|p| !p.is_empty()).enumerate() {
-            if n > 0 {
-                place.push(Run { text: " - ".into(), hit: false });
-            }
-            place.extend(runs(part, query));
-        }
-        MentionRow { index: i as u32, name: runs(&c.name, query), place, dim: dim_line(c, query) }
-    }).collect())
+    Some(rank(query, &all, (&here_server, &here_space)).into_iter().take(MOST).map(|i| row(i as u32, all[i], query)).collect())
 }
 
 /// Whether `draft` ends in `@` words, so a client need not gather its panes while it does not.
@@ -324,6 +336,12 @@ mod tests {
         assert_eq!(listed("see @logs"), Some(vec![0, 2]));
         assert_eq!(listed("see @zzz"), Some(vec![]));
         assert_eq!(listed("a@b.com"), None);
+    }
+
+    #[test]
+    fn a_server_leads_the_order_and_an_unlisted_space_goes_last_on_it() {
+        assert!(mention_order(0, u64::MAX) < mention_order(1, 0));
+        assert!(mention_order(1, 3) < mention_order(1, u64::MAX));
     }
 
     #[test]

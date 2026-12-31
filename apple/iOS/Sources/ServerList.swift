@@ -301,9 +301,9 @@ final class ServerList {
                     case let .terminal(_, running): (agent, program) = (nil, space.panePrograms[pane.id] ?? running?.name ?? "")
                     default: (agent, program) = (nil, "")
                     }
-                    let at = min(sidebar.firstIndex(of: space.id) ?? 99999, 99999)
+                    let at = sidebar.firstIndex(of: space.id).map(UInt64.init) ?? .max
                     return PaneEntry(serverKey: id, serverId: id, serverName: model.serverName, spaceId: space.id, spaceName: space.name,
-                                     sessionName: model.sessions.session(of: space.id)?.name ?? "", order: UInt64(n * 100_000 + at),
+                                     sessionName: model.sessions.session(of: space.id)?.name ?? "", order: mentionOrder(server: UInt64(n), at: at),
                                      pane: pane.id, name: space.paneNames[pane.id].map(LinkPreviews.shared.named)
                                          ?? Self.label(pane.kind, folder: space.dir(of: pane.id))
                                          ?? model.pageName(pane.id, in: space), kind: pane.kind.name, agent: agent,
