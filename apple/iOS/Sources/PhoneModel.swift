@@ -142,7 +142,7 @@ final class PhoneModel {
     @ObservationIgnored private var voiceClaimReq: UInt64?
     @ObservationIgnored private var voiceNameReq: UInt64?
     /// The pane voice mode was opened in, where the pill's orb returns to.
-    @ObservationIgnored private var voicePane: String?
+    private(set) var voicePane: String?
     /// The files each agent pane's composer holds for its next message, keyed by pane id.
     private(set) var trays: [String: AttachmentTray] = [:]
     @ObservationIgnored private var paneDrafts = PaneDrafts()
@@ -981,8 +981,6 @@ final class PhoneModel {
             switch event.event {
             case let .turnEnd(_, reason) where reason != "cancelled":
                 if let chat = chats[agent] { voice.turnEnded(agent: agent, reply: chat.transcript.lastReply) }
-            case let .card(card):
-                voice.cardShown(agent: agent, title: card.title)
             default:
                 break
             }
@@ -1707,6 +1705,8 @@ final class PhoneModel {
     /// The composer's round button with an empty field: voice mode over `pane`'s agent.
     func openVoice(_ chat: AgentChat, pane: String, harness: String) {
         if voice.transport == nil { voice.transport = voiceTransport }
+        // Voice needs no keyboard: it closes as the composer turns to listening.
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         voicePane = pane
         let space = spaces.first { $0.allPanes.contains { $0.id == pane } }?.name
         voice.open(agent: chat.name,
@@ -1728,14 +1728,12 @@ final class PhoneModel {
         }
         let space = spaces.first { $0.allPanes.contains { $0.id == pane } }?.name
         voice.transport = voiceTransport
-        voice.demoOn(agent: chat.name, title: AgentInfo.title(of: chat.name), subtitle: [space, "claude"].compactMap { $0 }.joined(separator: " · "),
-                     card: shot == "card" ? "Diff of src/lib.rs" : nil, pill: shot == "pill")
+        voice.demoOn(agent: chat.name, title: AgentInfo.title(of: chat.name), subtitle: [space, "claude"].compactMap { $0 }.joined(separator: " · "))
         let reply = "The tests pass. I changed the parser to read the lease key first, and nothing else needed to move."
         switch shot {
         case "asking": Voice.shared.start(for: chat.name)
         case "hearing": Voice.shared.demo(phase: .hearing, owner: chat.name, level: 0.7)
         case "speaking": Voice.shared.demo(phase: .speaking, owner: chat.name, level: 0.6, caption: reply)
-        case "pill": Voice.shared.demo(phase: .speaking, owner: chat.name, level: 0.5, caption: reply)
         case "thinking": Voice.shared.demo(phase: .thinking, owner: chat.name)
         case "muted": Voice.shared.demo(phase: .listening, owner: chat.name, muted: true)
         default: Voice.shared.demo(phase: .listening, owner: chat.name, level: 0.4)
@@ -1743,9 +1741,8 @@ final class PhoneModel {
     }
     #endif
 
-    /// The pill's orb: the layer comes back on the agent's pane.
+    /// The pill's orb: back to the voiced agent's pane.
     func restoreVoice() {
-        voice.restore()
         if let pane = voicePane, let space = spaces.first(where: { $0.allPanes.contains { $0.id == pane } }) {
             focus(space: space.id, pane: pane)
         }

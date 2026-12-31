@@ -49,6 +49,8 @@ public final class Voice {
     /// The microphone's level while listening, the speech's while speaking, `0...1`.
     public private(set) var level: Float = 0
     public private(set) var said: Said?
+    /// The words of the turn being spoken as they are heard, and the level of whoever is talking over time.
+    public private(set) var live = LiveWords()
     /// What is being spoken, for the caption.
     public private(set) var caption: String?
     public private(set) var problem: String?
@@ -91,6 +93,7 @@ public final class Voice {
         problem = nil
         muted = false
         caption = nil
+        live = LiveWords()
         guard modelsOnDisk else {
             phase = .asking
             UILog.info("voice: models not on this device; asking to download them")
@@ -135,13 +138,16 @@ public final class Voice {
         level = 0
         caption = nil
         muted = false
+        live = LiveWords()
     }
 
     public func setMuted(_ on: Bool) {
         muted = on
         audio?.muted = on
-        if on, phase == .hearing { phase = .listening }
-        if on, overheard || beganOverSpeech { overheard = false; beganOverSpeech = false; turn = []; audio?.duck(false) }
+        if on, phase == .hearing || phase == .transcribing { phase = .listening }
+        // A turn being settled has already cleared its flags, so the reply is unducked whatever they say.
+        if on { overheard = false; beganOverSpeech = false; audio?.duck(false) }
+        if on { dropTurn() }
         level = 0
     }
 
@@ -225,8 +231,12 @@ public final class Voice {
         }
     }
 
-    /// The turn being heard, and the VAD's state across chunks.
-    @ObservationIgnored private var turn: [Float] = []
+    /// The turn being heard: its audio goes to a transcriber as it comes, which shows the words.
+    @ObservationIgnored private var feed: AsyncStream<[Float]>.Continuation?
+    @ObservationIgnored private var transcript: Task<String, any Error>?
+    @ObservationIgnored private var samples = 0
+    @ObservationIgnored private var take = 0
+    /// The VAD's state across chunks.
     @ObservationIgnored private var stream: VadStreamState = .initial()
     @ObservationIgnored private var judging = false
     /// A sound began while the reply was spoken: the reply plays quieter until the sound ends and
@@ -249,7 +259,7 @@ public final class Voice {
                 do {
                     let result = try await vad.processStreamingChunk(next, state: stream)
                     stream = result.state
-                    await judge(next, result.event, asr: asr)
+                    await judge(next, result.event, asr: asr, vad: vad)
                 } catch {
                     UILog.info("voice: VAD: \(error.localizedDescription)")
                 }
@@ -258,39 +268,46 @@ public final class Voice {
         }
     }
 
-    private func judge(_ chunk: [Float], _ event: VadStreamEvent?, asr: AsrManager) async {
+    private func judge(_ chunk: [Float], _ event: VadStreamEvent?, asr: AsrManager, vad: VadManager) async {
         if event?.isStart == true {
             // The chunk before the start holds the first syllable.
             if phase == .speaking, !overheard {
                 overheard = true
-                turn = []
+                begin(asr: asr, vad: vad)
                 audio?.duck(true)
                 UILog.info("voice: a sound while speaking; quieter until it ends")
             } else if phase == .listening || phase == .thinking {
                 phase = .hearing
-                turn = []
+                begin(asr: asr, vad: vad)
             }
         }
         guard phase == .hearing || overheard else { return }
-        turn += chunk
-        guard event?.isEnd == true, let owner else { return }
-        let samples = turn
-        turn = []
+        feed?.yield(chunk)
+        samples += chunk.count
+        guard event?.isEnd == true, let owner, let transcript else { return }
+        let count = samples
+        let take = take
+        feed?.finish()
+        feed = nil
+        self.transcript = nil
         // The reply may end while this transcribes; what the sound began over decides, not what plays now.
         let overSpeech = overheard || beganOverSpeech
         overheard = false
         beganOverSpeech = false
         if !overSpeech { phase = .transcribing }
-        let seconds = String(format: "%.1f", Double(samples.count) / 16_000)
+        let seconds = String(format: "%.1f", Double(count) / 16_000)
         var text = ""
+        let stopped = Date()
         do {
-            let padded = samples.count < 16_000 ? samples + [Float](repeating: 0, count: 16_000 - samples.count) : samples
-            var state = TdtDecoderState.make(decoderLayers: await asr.decoderLayerCount)
-            text = try await asr.transcribe(padded, decoderState: &state).text.trimmingCharacters(in: .whitespacesAndNewlines)
+            text = try await transcript.value
+            UILog.info("voice: turn of \(seconds) s settled, \(text.count) character(s) in \(Int(Date().timeIntervalSince(stopped) * 1000)) ms")
         } catch {
             UILog.info("voice: could not transcribe: \(error.localizedDescription)")
         }
-        guard self.owner == owner, phase != .off else { return }
+        guard self.owner == owner, phase != .off, take == self.take else { return }
+        // The words are the message's now, or nothing: the composer's draft place is free again.
+        live.settled = ""
+        live.open = ""
         if overSpeech {
             if SpokenText.isFiller(text, whileSpeaking: true) {
                 audio?.duck(false)
@@ -320,6 +337,39 @@ public final class Voice {
         }
     }
 
+    /// A turn starts: a transcriber of its own takes its audio off this loop, so the detector
+    /// never waits for the model.
+    private func begin(asr: AsrManager, vad: VadManager) {
+        dropTurn()
+        let take = take
+        let (chunks, feed) = AsyncStream<[Float]>.makeStream()
+        self.feed = feed
+        transcript = Task { [weak self] in
+            let transcriber = LiveTranscriber(asr: asr, vad: vad, pause: 0.3) { settled, open in
+                guard let self, self.take == take else { return }
+                self.live.settled = settled
+                self.live.open = open
+            }
+            for await chunk in chunks {
+                try Task.checkCancellation()
+                try await transcriber.add(chunk)
+            }
+            try Task.checkCancellation()
+            return try await transcriber.finish()
+        }
+    }
+
+    private func dropTurn() {
+        feed?.finish()
+        feed = nil
+        transcript?.cancel()
+        transcript = nil
+        samples = 0
+        take += 1
+        live.settled = ""
+        live.open = ""
+    }
+
     private func heardTurn(_ text: String, owner: String) {
         saidCount += 1
         said = Said(owner: owner, text: text, id: saidCount)
@@ -332,6 +382,7 @@ public final class Voice {
         guard now.timeIntervalSince(levelAt) > 1.0 / 15 else { return }
         levelAt = now
         level = min(1, rms * 8)
+        live.heard(level: rms, seconds: 0)
     }
 
     private func stopAudio() {
@@ -343,7 +394,7 @@ public final class Voice {
         beganOverSpeech = false
         audio?.stop()
         audio = nil
-        turn = []
+        dropTurn()
         pending = []
         stream = .initial()
     }
@@ -560,6 +611,12 @@ extension Voice {
         self.muted = muted
         self.level = level
         self.caption = caption
+        live = LiveWords()
+        for i in 0..<80 { live.heard(level: i % 20 < 6 ? 0.001 : level * 0.15 * Float(abs(sin(Double(i) * 0.9))) + 0.002, seconds: 0) }
+        if phase == .hearing {
+            live.settled = "Can you check why the build failed"
+            live.open = "on the phone"
+        }
     }
 }
 #endif

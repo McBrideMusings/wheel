@@ -190,7 +190,10 @@ struct SpaceCarousel: View {
 
     /// The voice pill and the server's notices, over the top of what `keptTop` leaves.
     private func notices(keptTop: CGFloat, hasPanes: Bool) -> SpaceNotices {
-        SpaceNotices(model: model, keptTop: keptTop, hasPanes: hasPanes)
+        SpaceNotices(model: model, keptTop: keptTop, hasPanes: hasPanes, voiceShown: voiceShown) {
+            panesOpen = false
+            follow(model.voicePane)
+        }
     }
 
     /// The daemon moved focus (the Mac, the CLI, or a tile in the agent sheet), or the phone changed
@@ -335,6 +338,14 @@ struct SpaceCarousel: View {
         guard let space = model.activeSpace, let shown = ids.contains(page ?? "") ? page : ids.first else { return nil }
         if shown == Pages.trayID { return openTray.map { model.pageName($0, in: space) } }
         return model.pageName(shown, in: space)
+    }
+
+    /// Whether the voiced agent's composer is on screen, which is then where voice mode is.
+    private var voiceShown: Bool {
+        guard !panesOpen, let space = model.activeSpace, let shown = model.voicePane else { return false }
+        guard shownPane(pages: pages) == shown, let pane = space.allPanes.first(where: { $0.id == shown }) else { return false }
+        if case .agent = pane.kind { return true }
+        return false
     }
 
     /// The pane open in place left the tray, or the tray emptied: back to the list, or to the grid.
@@ -516,7 +527,7 @@ struct SpaceCarousel: View {
                 try? await Task.sleep(for: .seconds(1))
             }
         }
-        // `WHEEL_VOICE_SHOT=listening|hearing|speaking|thinking|muted|card|pill|asking` shows voice mode in that state over the
+        // `WHEEL_VOICE_SHOT=listening|hearing|speaking|thinking|muted|asking` shows voice mode in that state over the
         // first agent pane with no lease and no microphone; `WHEEL_DICTATE_SHOT=1` shows the composer's mic recording.
         if let shot = env["WHEEL_VOICE_SHOT"] ?? env["WHEEL_DICTATE_SHOT"].map({ _ in "dictate" }) {
             for _ in 0 ..< 30 {
@@ -982,12 +993,14 @@ private struct SpaceNotices: ViewModifier {
     let model: PhoneModel
     let keptTop: CGFloat
     let hasPanes: Bool
+    let voiceShown: Bool
+    let openVoicePane: () -> Void
 
     func body(content: Content) -> some View {
         content
-            // Voice mode shrunk floats over whichever pane is showing.
+            // Voice mode floats over whatever does not show its composer.
             .overlay(alignment: .top) {
-                if model.voice.stage != .off, model.voice.layout == .pill { VoicePill(model: model).padding(.top, 6 + keptTop) }
+                if model.voice.isOn, !voiceShown { VoicePill(model: model, opened: openVoicePane).padding(.top, 6 + keptTop) }
             }
             // Over the pages, so it pushes nothing when it comes or goes.
             .overlay(alignment: .top) {

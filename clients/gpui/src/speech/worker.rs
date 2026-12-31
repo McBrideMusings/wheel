@@ -408,7 +408,7 @@ impl State {
                 self.turn.open = true;
                 self.turn.silent = 0;
                 self.turn.unseen = 0;
-                send(Event::Partial { session, text: self.turn.words.clone() });
+                send(Event::Partial { session, text: self.turn.words.clone(), settled: self.turn.words.len() });
                 self.turn.unfinished = None;
                 // Counted from the phrase's last sound, `PHRASE_PAUSE` before the VAD reported it.
                 let since = at.elapsed() + Duration::from_secs_f32(PHRASE_PAUSE + after as f32 / RATE as f32);
@@ -453,7 +453,7 @@ impl State {
                     self.turn.behind = true;
                     crate::applog::info("speech", &format!("voice: live words paused for this turn, a look at {:.1} s took {} ms", self.kept.len() as f32 / RATE as f32, took.as_millis()));
                 }
-                send(Event::Partial { session, text: self.turn.join(&text) });
+                send(Event::Partial { session, text: self.turn.join(&text), settled: self.turn.words.len() });
                 log_live_words(at, self.kept.len());
             }
         }

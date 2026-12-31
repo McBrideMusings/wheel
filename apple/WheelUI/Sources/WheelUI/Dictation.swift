@@ -310,6 +310,8 @@ final class LiveTranscriber {
 
     private let asr: AsrManager
     private let vad: VadManager?
+    /// What the detector calls a pause: voice mode settles words sooner than it ends a turn.
+    private let pauses: VadSegmentationConfig
     private let changed: (_ settled: String, _ open: String) -> Void
     private var audio = PhraseAudio()
     /// Samples short of a detector chunk.
@@ -321,9 +323,12 @@ final class LiveTranscriber {
     private var unseen = 0
     private var wait = LiveTranscriber.look
 
-    init(asr: AsrManager, vad: VadManager?, changed: @escaping (_ settled: String, _ open: String) -> Void) {
+    init(asr: AsrManager, vad: VadManager?, pause: TimeInterval? = nil, changed: @escaping (_ settled: String, _ open: String) -> Void) {
         self.asr = asr
         self.vad = vad
+        var pauses = VadSegmentationConfig.default
+        if let pause { pauses.minSilenceDuration = pause }
+        self.pauses = pauses
         self.changed = changed
     }
 
@@ -334,7 +339,7 @@ final class LiveTranscriber {
             let chunk = Array(partial.prefix(VadManager.chunkSize))
             partial.removeFirst(VadManager.chunkSize)
             audio.append(chunk)
-            let result = try await vad.processStreamingChunk(chunk, state: stream)
+            let result = try await vad.processStreamingChunk(chunk, state: stream, config: pauses)
             stream = result.state
             if result.event?.isStart == true { speaking = true }
             if speaking { unseen += chunk.count }

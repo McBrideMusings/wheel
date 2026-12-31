@@ -224,30 +224,12 @@ import Testing
         #expect(!VoiceSession.streams(by: ["agent_voice"]))
     }
 
-    @Test func aCardShownDuringVoiceIsTheChipAndClearsWithTheClose() {
-        let (session, _, _) = opened()
-        session.claimed(owner: "c1")
-        session.cardShown(agent: "w5", title: "Diff")
-        #expect(session.card == "Diff")
-        session.close()
-        #expect(session.card == nil)
-    }
-
     @Test func theAudioStoppingByItselfClosesVoiceWithItsReason() {
         let (session, _, wire) = opened()
         session.claimed(owner: "c1")
         session.audioStopped(phase: .off, problem: "No microphone is available.")
         #expect(session.stage == .off && session.notice == "No microphone is available.")
         #expect(wire.log.suffix(2) == ["name -", "release"])
-    }
-
-    @Test func theLayerShrinksToAPillAndComesBack() {
-        let (session, _, _) = opened()
-        session.claimed(owner: "c1")
-        session.shrink()
-        #expect(session.layout == .pill)
-        session.restore()
-        #expect(session.layout == .layer)
     }
 
     @Test func voiceIsOfferedOnlyWithBothOps() {

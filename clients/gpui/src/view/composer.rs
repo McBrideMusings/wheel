@@ -83,6 +83,8 @@ pub(super) const BUTTON_ROW_CHROME: f32 = COMPOSER_CHROME + 4. * (ROW_BUTTON + R
 /// The prompt above the composer that names the model before dictation downloads it: five lines
 /// of `text_xs` and its padding, so the source and the folder show in a split pane.
 pub(super) const DICTATION_PROMPT: f32 = 84.;
+/// A speech prompt's least height, its Download button and padding.
+pub(super) const PROMPT_LEAST: f32 = 30.;
 
 /// One row of the command list, and how many rows it shows at most before the rest wait for
 /// the arrows (`SkillList`'s 150 pt).
@@ -173,10 +175,9 @@ impl ComposerKeys {
 impl Client {
     /// The focused pane's agent and harness, when it is an agent pane or an AgentChat embed holds
     /// the keyboard.
-    /// `focused_agent` while its pane draws a composer: voice mode puts the pill in the voiced
-    /// pane's composer place and hides every other agent's, so no key reaches a draft not on screen.
+    /// `focused_agent` while no lightbox covers its pane, so no key reaches a draft not on screen.
     pub(super) fn typing_agent(&self) -> Option<(String, String)> {
-        self.focused_agent().filter(|(a, _)| self.voice_slot(a) == crate::voice::Slot::Composer && !self.keyboard_target().is_some_and(|p| self.diagrams.lightbox.is_open(&p)))
+        self.focused_agent().filter(|_| !self.keyboard_target().is_some_and(|p| self.diagrams.lightbox.is_open(&p)))
     }
 
     pub(super) fn focused_agent(&self) -> Option<(String, String)> {

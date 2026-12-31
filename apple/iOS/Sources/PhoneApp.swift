@@ -39,6 +39,10 @@ struct PhoneApp: App {
                         HomeView(model: servers.shown ?? servers.adding, servers: servers)
                             .accessibilityHidden(open != nil)
                             .allowsHitTesting(open == nil)
+                            // Voice mode keeps listening on home, so its mute and end stay in reach.
+                            .overlay(alignment: .top) {
+                                if open == nil, let model = servers.shown, model.voice.isOn { VoicePill(model: model) { servers.leaveHome("voice pill") }.padding(.top, 6) }
+                            }
                         if let model = open {
                             // A server's own pages: pane ids repeat between servers, so no page state carries over.
                             SpaceCarousel(model: model, servers: servers, homeDrag: $homeDrag)

@@ -94,8 +94,8 @@ pub enum Event {
     DictationWords { take: u64, settled: String, open: String },
     DictationLevel { take: u64, level: f32, seconds: f32 },
     HeardStart { session: u64 },
-    /// The words of the turn still being spoken.
-    Partial { session: u64, text: String },
+    /// The words of the turn still being spoken; the first `settled` bytes no longer change.
+    Partial { session: u64, text: String, settled: usize },
     TurnEnded { session: u64 },
     /// `stopped` is when the person's speech ended.
     Said { session: u64, result: Result<String, String>, ms: u128, seconds: f32, stopped: Instant },
@@ -409,8 +409,8 @@ impl Speech {
                 let effects = self.voice.heard_start(session);
                 self.run_voice(effects);
             }
-            Event::Partial { session, text } => {
-                let Some(effects) = self.voice.partial(session, text) else { return false };
+            Event::Partial { session, text, settled } => {
+                let Some(effects) = self.voice.partial(session, text, settled) else { return false };
                 if effects.contains(&voice::Effect::Silence) {
                     log("voice: quieted by words heard over the reply".into());
                 }
@@ -698,7 +698,7 @@ mod tests {
         while said.is_none() && Instant::now() < end {
             match next(&mut rx, 1) {
                 Some(Event::HeardStart { session: 7 }) => started = true,
-                Some(Event::Partial { session: 7, text }) => {
+                Some(Event::Partial { session: 7, text, .. }) => {
                     eprintln!("so far {text:?}");
                     looks += 1;
                 }

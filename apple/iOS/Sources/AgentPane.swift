@@ -100,9 +100,10 @@ struct AgentPane: View {
             }
             Composer(
                 placeholder: chat.isBusy ? "Queue for after this turn…"
-                    : "Reply to \(model.paneTitle(pane)) or hold to talk",
+                    : "Reply to \(model.paneTitle(pane))\(voiced ? "" : " or hold to talk")",
                 draft: $chat.draft,
-                error: chat.error,
+                // Why voice mode ended on its own shows here too.
+                error: chat.error ?? (model.voicePane == pane ? model.voice.notice : nil),
                 enabled: model.isConnected,
                 send: { model.send(chat, attachments: tray) },
                 // A phone's files are not on the Mac the agent runs on, so a pick is uploaded
@@ -129,6 +130,7 @@ struct AgentPane: View {
                 accessory: AnyView(ModelButton(model: model, pane: pane, chat: chat, harness: harness)),
                 dictation: showsDictation ? pane : nil,
                 voice: showsVoice ? openVoice : nil,
+                talking: talking,
                 meter: AnyView(ContextButton(model: model, pane: pane, chat: chat))
             )
             .padding(.horizontal, Racks.Space.bottomSide)
@@ -153,14 +155,11 @@ struct AgentPane: View {
         .sheet(item: $toolRow) { row in
             ToolSheet(model: model, chat: chat, rowID: row.id) { toolRow = nil }
         }
-        // Voice mode covers the pane it was opened in; a pane swiped away from, or a button, leaves the pill.
-        .overlay {
-            if model.voice.agent == chat.name, model.voice.stage != .off, model.voice.layout == .layer {
-                VoiceLayer(model: model, pane: pane, chat: chat, tray: tray, harness: harness)
-            }
-        }
-        .onDisappear {
-            if model.voice.agent == chat.name, model.voice.layout == .layer { model.voice.shrink() }
+        .alert("Download the voice models?", isPresented: askingForVoiceModels) {
+            Button("Download") { Voice.shared.download() }
+            Button("Cancel", role: .cancel) { model.voice.close() }
+        } message: {
+            Text("Voice mode listens and transcribes on this iPhone. Wheel downloads \(Voice.shared.modelsMissing.map { "\($0.name) (\($0.size), from \($0.source))" }.joined(separator: " and ")) once. Your voice never leaves the phone; only the text you send does.")
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("agent pane \(pane)")
@@ -172,6 +171,34 @@ struct AgentPane: View {
     static func suggestions(_ transcript: Transcript) -> [String] {
         guard case let .agent(text)? = transcript.rows.last?.kind else { return [] }
         return SuggestionsFence.split(text).replies
+    }
+
+    /// Whether voice mode talks to this chat.
+    private var voiced: Bool { model.voice.agent == chat.name && model.voice.isOn }
+
+    private var askingForVoiceModels: Binding<Bool> {
+        // Only the alert's buttons answer it: a dismissal that closed voice mode could run before Download did.
+        Binding(get: { voiced && Voice.shared.phase == .asking }, set: { _ in })
+    }
+
+    /// What the composer shows of voice mode while it talks to this chat.
+    private var talking: ComposerVoice? {
+        guard voiced else { return nil }
+        let voice = Voice.shared
+        let face = VoiceFace.of(phase: voice.phase, muted: voice.muted)
+        // Words spoken over a reply show while it still plays.
+        let color: Color = switch face {
+        case .speaking: .cyan
+        case .listening: .blue
+        case .thinking, .muted: .gray
+        }
+        // Muted, the waveform lies flat: nothing is being heard.
+        var words = voice.live
+        if voice.muted { words.levels = [] }
+        return ComposerVoice(words: words, color: color, ripple: face == .thinking && voice.live.open.isEmpty,
+                             state: voice.problem ?? model.voice.word(face, phase: voice.phase), muted: voice.muted,
+                             interrupt: { voice.interrupt() }, mute: { voice.setMuted(!voice.muted) },
+                             end: { model.voice.close() })
     }
 
     /// Voice mode for this chat; nil where wheeld does not offer it.

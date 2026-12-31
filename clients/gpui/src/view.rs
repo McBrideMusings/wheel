@@ -2612,7 +2612,7 @@ impl Client {
         if self.perm_key(e) {
             return true;
         }
-        // Esc in the voiced pane, whose composer the pill replaces, closes voice mode, as X does.
+        // Esc in the voiced pane closes voice mode, as X does.
         if e.keystroke.key == "escape" && self.voice.as_ref().is_some_and(|s| self.keyboard_target().as_deref() == Some(s.pane.as_str())) {
             self.close_voice();
             return true;
@@ -3243,18 +3243,11 @@ impl Client {
         let raw = self.raw_context.contains(&p.leaf.id);
         // The config controls and the context ring sit in the button row under the draft (design §8.1).
         let extras = composer_extras_for(window, agent.and_then(|a| self.transcripts.get(a)), raw, box_w);
-        let slot = agent.map_or(crate::voice::Slot::Composer, |a| self.voice_slot(a));
-        let mut fit = self.composer_fit_for(window, agent, box_w);
-        match slot {
-            crate::voice::Slot::Composer => {}
-            crate::voice::Slot::Pill => fit.height = voice::PILL,
-            crate::voice::Slot::Hidden => fit.height = 0.,
-        }
+        let voiced = agent.is_some_and(|a| self.voiced(a));
+        let fit = self.composer_fit_for(window, agent, box_w);
         // An expanded request takes the composer's room. The composer is still painted, clipped to
         // nothing, so typing and pasting reach it; either one shuts the card.
-        // Voice mode draws no composer to cover, so no request expands there.
-        let typing = slot == crate::voice::Slot::Composer;
-        let expanded = typing && agent.is_some_and(|a| self.perm_expanded(a));
+        let expanded = agent.is_some_and(|a| self.perm_expanded(a));
         // Another pane can show the same request; only the pane it was opened in shuts it.
         if !expanded && self.perm_open.as_ref().is_some_and(|(_, host, ..)| Some(host.as_str()) == agent) {
             self.perm_open = None;
@@ -3262,7 +3255,7 @@ impl Client {
         let composer_h = if expanded { 0. } else { fit.height };
         let look = self.composer_look_for(self.space_id.as_deref());
         let busy = agent.and_then(|a| self.transcripts.get(a)).is_some_and(Transcript::busy);
-        let placeholder = crate::composer::placeholder(&look.placeholder, &self.pane_label(&p.leaf), busy, Some(self.keymap.symbol("dictate").as_str()).filter(|k| !k.is_empty()));
+        let placeholder = crate::composer::placeholder(&look.placeholder, &self.pane_label(&p.leaf), busy, Some(self.keymap.symbol("dictate").as_str()).filter(|k| !k.is_empty() && !voiced));
         let input = agent.map(|a| self.composer_input(a, &placeholder, window, cx));
         // The footer: a command's lines when `[chat.footer] command` is set, else items, a plugin's
         // or Wheel's own.
@@ -3278,7 +3271,7 @@ impl Client {
             _ => None,
         };
         let draft_overlay = agent.and_then(|a| self.dictation_text(a, &placeholder, fit.lines_h)).map(IntoElement::into_any_element);
-        let middle = agent.and_then(|a| self.dictation_row(a, cx)).map(IntoElement::into_any_element);
+        let middle = agent.and_then(|a| self.voice_row(a, window, cx).or_else(|| self.dictation_row(a, cx))).map(IntoElement::into_any_element);
         let t = agent.and_then(|a| self.transcripts.get(a));
         let focused = self.keyboard_target().as_ref() == Some(&p.leaf.id);
         let menu = self.menu.clone().filter(|(a, _)| Some(a.as_str()) == agent).map(|(_, o)| o);
@@ -3287,7 +3280,7 @@ impl Client {
         let card_w = box_w - 2. * PAD;
         let card_h = self.card_height(agent, body, composer_h, card_w);
         // Offered when the pane cuts the request off, and to shut it again.
-        let expand = agent.and_then(|a| self.composer_perm(a)).filter(|(_, perm)| typing && (expanded || self.perm_cut(perm, card_w, card_h))).map(|(_, perm)| {
+        let expand = agent.and_then(|a| self.composer_perm(a)).filter(|(_, perm)| expanded || self.perm_cut(perm, card_w, card_h)).map(|(_, perm)| {
             let icon = title::symbol(&self.symbols, if expanded { "minimize-2" } else { "maximize-2" }, 14., crate::racks::TEXT_SECONDARY).map(IntoElement::into_any_element);
             (perm.id.clone(), expanded, icon)
         });
@@ -3300,23 +3293,16 @@ impl Client {
         });
         let asking = card.is_some();
         let (rows, at, prefix) = agent.map(|a| self.command_matches(a, harness)).unwrap_or_default();
-        let rows = if typing { rows } else { vec![] };
-        // What the pane holds over the docked pill, the footer and one line of transcript.
-        let voice_room = body - LABEL - voice::PILL - COMPOSER_ABOVE - footer_height(agent.and_then(|a| self.transcripts.get(a))) - STACK_GAPS - STATUS_LINE;
-        let voice_prompt_h = self.voice_prompt_height(slot, voice_room);
-        let prompt_h = if typing { composer::dictation_prompt_height(&self.speech.dictation, agent) } else { voice_prompt_h };
-        let mention = agent.filter(|_| typing && rows.is_empty()).and_then(|a| self.mention_matches(a).map(|(listed, at)| (a, listed, at)));
+        // Voice mode's prompt is built once the room it has is known, below.
+        let prompt_h = if voiced { 0. } else { composer::dictation_prompt_height(&self.speech.dictation, agent) };
+        let mention = agent.filter(|_| rows.is_empty()).and_then(|a| self.mention_matches(a).map(|(listed, at)| (a, listed, at)));
         let list_h = composer::command_list_height(rows.len()) + mention::list_height(mention.as_ref().map(|(_, listed, _)| listed.len())) + prompt_h;
         let list = agent.zip(prefix).filter(|_| !rows.is_empty()).map(|(a, prefix)| composer::command_list(a, harness, &rows, at, prefix, &self.controls, cx))
             .or_else(|| mention.map(|(a, listed, at)| {
                 let query = self.drafts.get(&self.keys.of(a)).and_then(|d| crate::pane_mention::query(d)).unwrap_or_default().to_owned();
                 self.mention_list(a, &listed, at, &query, cx)
             }));
-        let prompt = agent.filter(|_| prompt_h > 0.).map(|a| if typing { composer::dictation_prompt(a, &self.speech.dictation, &self.controls, cx) } else { self.voice_prompt(a, cx) });
-        let list = match (list, prompt) {
-            (Some(list), Some(prompt)) => Some(div().flex_none().flex().flex_col().child(list).child(prompt)),
-            (list, prompt) => list.or(prompt),
-        };
+        let prompt = agent.filter(|_| prompt_h > 0.).map(|a| composer::dictation_prompt(a, &self.speech.dictation, &self.controls, cx));
         // wheeld's refusal, else dictation's note, drawn grey.
         let refusal = agent.and_then(|a| self.composer_errors.get(&self.keys.of(a))).cloned();
         let note = agent.filter(|_| refusal.is_none()).and_then(|a| self.composer_note(a));
@@ -3327,8 +3313,8 @@ impl Client {
         let tasks = self.task_strip(&p.leaf.id, agent, crate::running::corner_fits(r.w - 2. * PAD, reply_w), cx);
         let footer = FooterRow { items: footer_row_of_items, zone, height: footer_h, loading: agent.filter(|a| t.is_none_or(|t| t.footer.is_none()) && self.footer_texts(a).is_empty()).map(|_| self.footer_skeleton(self.space_id.as_deref())) };
         // The hint, snippets and chips are covered with the composer.
-        let chips_h = if typing && !expanded { self.above_composer_height(agent, box_w - 2. * PAD) } else { 0. };
-        let hint = agent.filter(|_| typing).and_then(|_| composer::hint_line(&look.hint));
+        let chips_h = if !expanded { self.above_composer_height(agent, box_w - 2. * PAD) } else { 0. };
+        let hint = agent.and_then(|_| composer::hint_line(&look.hint));
         let snippets = agent.and_then(|a| composer::snippet_row(a, &p.leaf.id, &look.snippets, &self.controls, cx));
         let chips = agent.zip(agent.and_then(|a| self.attachments.get(&self.keys.of(a)))).filter(|(_, tray)| !tray.is_empty()).map(|(a, tray)| composer::attachment_chips(a, tray, box_w - 2. * PAD, || title::symbol(&self.symbols, "doc", 14., crate::racks::TEXT_SECONDARY), &self.controls, cx));
         let plus = agent.map(|a| {
@@ -3337,9 +3323,9 @@ impl Client {
             self.guarded(&format!("plus-{a}"), button)
         });
         // Hidden while a request waits (HANDOFF.md §4.6): the card's buttons answer, and ⌘. still stops.
-        let stop = agent.filter(|_| !asking).map(|a| {
+        let stop = agent.filter(|_| !asking).filter(|a| !voiced || busy || (self.holds_message(a) && self.voice_shown(a).is_none())).map(|a| {
             // Nothing is sent and voice mode is not opened while words are still being heard.
-            let state = if self.dictating(a).is_some() { crate::composer::right_button(busy, false, false) } else { crate::composer::right_button(busy, self.holds_message(a), self.voice_offered() && !self.speech.dictation.holds_mic()) };
+            let state = if self.dictating(a).is_some() || self.voice_shown(a).is_some() { crate::composer::right_button(busy, false, false) } else { crate::composer::right_button(busy, self.holds_message(a), self.voice_offered() && !voiced) };
             let (symbol, color) = composer::right_symbol(state);
             let button = composer::right_button(a, &p.leaf.id, state, title::symbol(&self.symbols, symbol, 11., color), &self.controls, cx);
             self.guarded(&format!("round-{a}"), button)
@@ -3370,15 +3356,28 @@ impl Client {
             config.push(self.guarded(&format!("settings-{a}"), button).into_any_element());
             config
         }).unwrap_or_default();
-        // The pill in the voiced pane carries the agent's config controls (its model chip).
-        let (voice, config) = match (slot, agent) {
-            (crate::voice::Slot::Pill, Some(a)) => (Some(self.voice_pill(a, None, config, voice_prompt_h > 0., cx)), vec![]),
-            _ => (None, config),
+        let ring = agent.filter(|_| !voiced).map(|a| context_ring(&p.leaf.id, a, t, raw, extras.figure, &self.controls, cx));
+        // In a narrow pane the model chip gives way to voice mode's waveform and word.
+        let config = if voiced && box_w < VOICE_CHIPS_LEAST { vec![] } else { config };
+        // Voice mode takes the microphone's place with Mute and ends the row with X.
+        let (mic, stop) = match agent.filter(|_| voiced) {
+            Some(a) => (Some(self.voice_mute_button(a, cx)), Some(self.voice_end_buttons(a, stop, cx))),
+            None => (mic, stop),
         };
-        let ring = agent.map(|a| context_ring(&p.leaf.id, a, t, raw, extras.figure, &self.controls, cx));
         let over = cx.has_active_drag() && agent.is_some_and(|a| self.file_drag.as_ref().is_some_and(|(held, _)| held == a));
-        let room = composer_h + footer.height + STACK_GAPS + card_h + list_h + chips_h + tasks.height;
-        (chat_foot(&p.leaf.id, agent, body, room, card, list, tasks.strip, Attach { hint, snippets, chips, plus, over }, Composer { width: box_w - 2. * PAD, fit, input, draft_overlay, middle, error, muted, config, ring, mic, stop, voice, hidden: slot == crate::voice::Slot::Hidden, covered: expanded }, footer, &self.controls, cx), room)
+        let mut room = composer_h + footer.height + STACK_GAPS + card_h + list_h + chips_h + tasks.height;
+        // In a short pane the prompt gives way, so the composer's controls stay inside it.
+        let prompt = prompt.or_else(|| {
+            let a = agent.filter(|a| self.voice_prompt_height(a) > 0.)?;
+            let height = (body - LABEL - room - 4.).clamp(composer::PROMPT_LEAST, composer::DICTATION_PROMPT);
+            room += height + 4.;
+            Some(self.voice_prompt(a, height, cx))
+        });
+        let list = match (list, prompt) {
+            (Some(list), Some(prompt)) => Some(div().flex_none().flex().flex_col().child(list).child(prompt)),
+            (list, prompt) => list.or(prompt),
+        };
+        (chat_foot(&p.leaf.id, agent, body, room, card, list, tasks.strip, Attach { hint, snippets, chips, plus, over }, Composer { width: box_w - 2. * PAD, fit, input, draft_overlay, middle, error, muted, config, ring, mic, stop, covered: expanded }, footer, &self.controls, cx), room)
     }
     /// Draw `part` of pane `pane`, for its cached view, and the room it takes when it is a chat's
     /// foot: what it records while drawing replaces what it recorded last time it drew.
@@ -4015,7 +4014,7 @@ stages.mark("chrome");
         if self.pairing.open {
             root = root.child(self.pairing_overlay(w, h, cx));
         }
-        if let Some(pill) = self.voice_float(w, h, cx) {
+        if let Some(pill) = self.voice_float(w, cx) {
             root = root.child(pill);
         }
         if self.fed(pane_feed::APP) {
@@ -4142,6 +4141,8 @@ const FOOTER_ABOVE: f32 = 4.;
 const STACK_GAPS: f32 = COMPOSER_ABOVE + FOOTER_ABOVE;
 /// The room above the transcript: the pane's title line names the session, so it holds no line.
 const LABEL: f32 = 10.;
+/// The narrowest composer that keeps its model chip beside voice mode's waveform.
+const VOICE_CHIPS_LEAST: f32 = 480.;
 /// The transcript's sides inside the pane's padding: D-Main's 22 pt from the pane's edge.
 const TRANSCRIPT_SIDE: f32 = 14.;
 
@@ -4177,10 +4178,6 @@ struct Composer<'a> {
     mic: Option<gpui::AnyElement>,
     /// The round button at the row's end: Stop, Send or voice mode (`composer::right_button`).
     stop: Option<gpui::AnyElement>,
-    /// Voice mode's pill, drawn in the composer's place in the voiced pane (`view/voice.rs`).
-    voice: Option<gpui::AnyElement>,
-    /// Voice mode talks to another agent: this pane draws no composer.
-    hidden: bool,
     /// An expanded request card stands where it was.
     covered: bool,
 }
@@ -4190,7 +4187,6 @@ struct Composer<'a> {
 #[allow(clippy::too_many_arguments)]
 fn chat_foot(pane: &str, agent: Option<&str>, height: f32, room: f32, card: Option<gpui::Div>, list: Option<gpui::Div>, strip: Option<gpui::Div>, attach: Attach, composer: Composer,
     footer: FooterRow, controls: &Rc<crate::view::scoped::Scoped<Control>>, cx: &mut Context<Client>) -> gpui::Div {
-    let composer_is_pill = composer.voice.is_some();
     // Only the conversation gives up room; the label, a request card, the composer and the footer
     // keep their heights, and whatever still does not fit is clipped at the pane's edge, as
     // Swift's AgentBody stack is.
@@ -4202,8 +4198,7 @@ fn chat_foot(pane: &str, agent: Option<&str>, height: f32, room: f32, card: Opti
         .children(strip)
         .children(card)
         .children(list)
-        .when_some(composer.voice, |d, pill| d.child(div().flex_none().mt(px(COMPOSER_ABOVE)).child(pill)))
-        .when(!composer.hidden && !composer_is_pill, |d| d.child(composer::drop_target(agent, attach.over, |c, a, p, _, cx| c.attach_paths(a, p, cx), link_chip::copying_links(agent, div(), cx).flex_none().flex().flex_col()
+        .child(composer::drop_target(agent, attach.over, |c, a, p, _, cx| c.attach_paths(a, p, cx), link_chip::copying_links(agent, div(), cx).flex_none().flex().flex_col()
             .children(attach.hint)
             .children(attach.snippets)
             .children(attach.chips)
@@ -4223,7 +4218,7 @@ fn chat_foot(pane: &str, agent: Option<&str>, height: f32, room: f32, card: Opti
                 round: composer.stop.map(IntoElement::into_any_element),
                 draft_mark: agent.map(|a| recorded(a, "draft", controls).into_any_element()),
                 box_mark: agent.map(|a| recorded(a, "composer", controls).into_any_element()),
-            }).mt(px(COMPOSER_ABOVE))), cx).when(composer.covered, |d| d.h(px(0.)).overflow_hidden())))
+            }).mt(px(COMPOSER_ABOVE))), cx).when(composer.covered, |d| d.h(px(0.)).overflow_hidden()))
         .child(footer_row(agent.unwrap_or(""), footer, controls))));
     // `interface.font.*` stops at a chat: its composer and cards are measured in these points.
     div().child(rem::RemScope::new(px(CHAT_PANE_REM)).w_full().font_family(".SystemUIFont").child(body))
@@ -4232,7 +4227,6 @@ fn chat_foot(pane: &str, agent: Option<&str>, height: f32, room: f32, card: Opti
 /// The rem a chat pane draws in outside its transcript, whatever the interface's size.
 const CHAT_PANE_REM: f32 = 16.;
 
-use wheel_views::status::STATUS_LINE;
 
 impl Client {
     /// Row `ix` of `agent`'s transcript, or the running line after the last row while a turn is

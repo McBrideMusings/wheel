@@ -63,6 +63,8 @@ public struct Composer: View {
     /// Opens voice mode for this conversation, from the action button when nothing is typed and no turn runs; nil
     /// leaves a dimmed Send there.
     var voice: (() -> Void)?
+    /// Voice mode talking to this conversation, which the composer shows until it ends; nil otherwise.
+    var talking: ComposerVoice?
     /// The pane's own reading for the row, drawn left of the microphone: the phone's context ring.
     var meter: AnyView?
 
@@ -93,10 +95,12 @@ public struct Composer: View {
         accessory: AnyView? = nil,
         dictation: String? = nil,
         voice: (() -> Void)? = nil,
+        talking: ComposerVoice? = nil,
         meter: AnyView? = nil
     ) {
         self.meter = meter
         self.voice = voice
+        self.talking = talking
         self.accessory = accessory
         self.dictation = dictation
         self.takeBack = takeBack
@@ -163,7 +167,7 @@ public struct Composer: View {
     /// On the phone a composer nobody is writing in is one row: +, the placeholder, the mic and the action button.
     private var collapsed: Bool {
         #if os(iOS)
-        !focused && draft.isEmpty && attachments.isEmpty && error == nil && dictationNote == nil && !dictating
+        !focused && draft.isEmpty && attachments.isEmpty && error == nil && dictationNote == nil && !dictating && talking == nil
         #else
         false
         #endif
@@ -188,19 +192,24 @@ public struct Composer: View {
         #endif
     }
 
-    /// The refusal, else what dictation is doing.
+    /// The refusal, else voice mode's row, else what dictation is doing.
     @ViewBuilder private var statusLine: some View {
         if let error {
             Text(error).font(ChatFont.meta).foregroundStyle(Racks.Tone.stopped.color).lineLimit(2)
+        } else if let talking {
+            talking.row
         } else if let note = dictationNote {
             Text(note).font(ChatFont.meta).foregroundStyle(Racks.Tone.textSecondary.color).lineLimit(2)
         }
     }
 
+    /// Whether words being heard stand in the draft's place.
+    private var covered: Bool { dictating || talking?.heard == true }
+
     #if os(iOS)
-    /// The draft and the words heard so far, the ones that may still change in grey, its end kept in view.
-    private var dictationText: some View {
-        let words = Dictation.shared.live.shown(after: draft)
+    /// `draft` and the words heard so far, the ones that may still change in grey, its end kept in view.
+    private func heardText(_ live: LiveWords, after draft: String) -> some View {
+        let words = live.shown(after: draft)
         var open = AttributedString(words.open)
         open.foregroundColor = Racks.Tone.textTertiary.color
         var text = AttributedString(words.settled) + open
@@ -285,9 +294,10 @@ public struct Composer: View {
             ComposerRows(collapsed: collapsed) {
                 ZStack(alignment: .topLeading) {
                     #if os(iOS)
-                    if dictating { dictationText }
+                    if dictating { heardText(Dictation.shared.live, after: draft) }
+                    else if let talking, talking.heard { heardText(talking.words, after: "") }
                     #endif
-                    if draft.isEmpty && !dictating {
+                    if draft.isEmpty && !covered {
                         Text(placeholder)
                             .font(ChatFont.body)
                             .foregroundStyle(Racks.Tone.textTertiary.color)
@@ -307,8 +317,8 @@ public struct Composer: View {
                             if now { onFocus() }
                         }
                         // Kept, with its keyboard, under the words being heard.
-                        .opacity(dictating ? 0 : 1)
-                        .frame(height: dictating ? 0 : nil)
+                        .opacity(covered ? 0 : 1)
+                        .frame(height: covered ? 0 : nil)
                         .clipped()
                         .onChange(of: focusRequest) { takeKeyboard() }
                         .onChange(of: draft) {
@@ -367,10 +377,10 @@ public struct Composer: View {
                 }
                 #if os(iOS)
                 // The waveform takes the pill's room; kept in the tree so the sheet it holds stays open.
-                .frame(width: dictating ? 0 : nil)
+                .frame(width: dictating || talking != nil ? 0 : nil)
                 .clipped()
-                .opacity(dictating ? 0 : 1)
-                .accessibilityHidden(dictating)
+                .opacity(dictating || talking != nil ? 0 : 1)
+                .accessibilityHidden(dictating || talking != nil)
                 #endif
                 .expandedOnly(!collapsed)
                 ZStack(alignment: .leading) {
@@ -381,17 +391,26 @@ public struct Composer: View {
                     #endif
                 }
                 ZStack {
-                    if let meter { meter }
+                    if let meter, talking == nil { meter }
                 }
                 .expandedOnly(!collapsed)
                 ZStack {
                     #if os(iOS)
-                    if let dictation { DictateButton(owner: dictation) }
+                    if let talking { talking.muteButton }
+                    else if let dictation { DictateButton(owner: dictation) }
                     #endif
                 }
-                actionButton
-                    // Neither Send nor voice mode can be used until dictation ends.
-                    .opacity((dictating && roundButton != .stop) || (roundButton == .voice && micHeld) ? 0.4 : 1)
+                if let talking {
+                    // Stop and Send stay while they apply; X is always last.
+                    HStack(spacing: Racks.Space.gapSmall) {
+                        if roundButton == .stop || hasContent { actionButton }
+                        talking.endButton
+                    }
+                } else {
+                    actionButton
+                        // Neither Send nor voice mode can be used until dictation ends.
+                        .opacity((dictating && roundButton != .stop) || (roundButton == .voice && micHeld) ? 0.4 : 1)
+                }
             }
         }
         .padding(.top, collapsed ? Racks.Chat.composerInset : Racks.Chat.composerTop)

@@ -36,7 +36,7 @@ public struct VoiceTransport {
 }
 
 /// Voice mode over one agent view (`docs/voice-mode/index.md` §3, §5.9): wheeld's `voice` lease, the agent
-/// it names, the turns the person speaks and the replies spoken back. The layer and the pill only draw it.
+/// it names, the turns the person speaks and the replies spoken back. The composer and the pill only draw it.
 /// What it decides is here, apart from the audio and the socket, so a test drives it with fakes.
 @MainActor
 @Observable
@@ -48,9 +48,6 @@ public final class VoiceSession {
         case on
     }
 
-    /// The full layer, or the pill that floats over the panes.
-    public enum Layout: Equatable, Sendable { case layer, pill }
-
     /// The lease key of the open call.
     public private(set) var leaseKey = "voice"
 
@@ -61,7 +58,6 @@ public final class VoiceSession {
     public static let movedAway = "Voice mode moved to another device."
 
     public private(set) var stage: Stage = .off
-    public private(set) var layout: Layout = .layer
     /// The conversation (agent name) voice mode talks to.
     public private(set) var agent: String?
     /// The pane's label and its "space · harness" line, for the header.
@@ -71,8 +67,6 @@ public final class VoiceSession {
     public private(set) var notice: String?
     /// No voice agent (it ended, or never started): finished replies are read out in full instead.
     public private(set) var readingFull = false
-    /// The card the agent showed since voice opened, as the chip above the orb.
-    public private(set) var card: String?
 
     @ObservationIgnored public var transport: VoiceTransport?
     @ObservationIgnored private let engine: any VoiceEngine
@@ -112,12 +106,10 @@ public final class VoiceSession {
         guard stage == .off, transport != nil, !Dictation.shared.holdsMic else { return }
         stage = .claiming
         leaseKey = key
-        layout = .layer
         self.agent = agent
         self.title = title
         self.subtitle = subtitle
         notice = nil
-        card = nil
         mine = nil
         lastHeard = heard
         self.streamed = streamed
@@ -175,10 +167,8 @@ public final class VoiceSession {
             transport?.release()
         }
         stage = .off
-        layout = .layer
         agent = nil
         mine = nil
-        card = nil
         self.notice = notice
         quiet()
     }
@@ -282,22 +272,11 @@ public final class VoiceSession {
         return (sentences, rest)
     }
 
-    /// The agent showed a card after voice opened.
-    public func cardShown(agent name: String, title: String) {
-        guard stage != .off, name == agent else { return }
-        card = title
-    }
-
-    public func clearCard() { card = nil }
-
     /// The audio stopped by itself (no microphone, a model that failed): voice mode closes with the reason.
     public func audioStopped(phase: Voice.Phase, problem: String?) {
         guard stage == .on, phase == .off else { return }
         finish(notice: problem ?? "Voice mode stopped.", releasing: true)
     }
-
-    public func shrink() { if stage != .off { layout = .pill } }
-    public func restore() { if stage != .off { layout = .layer } }
 }
 
 /// How the orb looks for what the audio is doing (`docs/voice-mode/index.md` Orb states).
@@ -313,7 +292,7 @@ public enum VoiceFace: Equatable, Sendable {
         }
     }
 
-    /// The word under the orb.
+    /// The word beside the waveform.
     public func word(phase: Voice.Phase) -> String {
         switch (self, phase) {
         case (.muted, _): return "Muted"
@@ -360,14 +339,12 @@ extension Voice {
 #if DEBUG
 extension VoiceSession {
     /// A check's stand-in for the lease: voice mode on over `agent` with nothing claimed, so a screenshot
-    /// reaches the layer and the pill.
-    public func demoOn(agent: String, title: String, subtitle: String, card: String?, pill: Bool) {
+    /// reaches the composer.
+    public func demoOn(agent: String, title: String, subtitle: String) {
         self.agent = agent
         self.title = title
         self.subtitle = subtitle
-        self.card = card
         stage = .on
-        layout = pill ? .pill : .layer
     }
 }
 #endif

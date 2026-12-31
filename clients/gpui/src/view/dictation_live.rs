@@ -1,4 +1,4 @@
-//! A composer while dictation records in this window: the words as they are heard in the draft's
+//! A composer while dictation or voice mode hears this window: the words as they are heard in the draft's
 //! place, and the voice's level, the time and Cancel in the button row. The draft itself is not
 //! written until the recording is stopped.
 use super::*;
@@ -20,8 +20,11 @@ impl Client {
 
     /// What the draft's place shows while dictating, and where its open words start.
     pub(super) fn dictation_shown(&self, agent: &str) -> Option<(String, usize)> {
-        let live = self.dictating(agent)?;
-        Some(crate::dictation::shown(&self.draft(agent), live))
+        match self.dictating(agent) {
+            Some(live) => Some(crate::dictation::shown(&self.draft(agent), live)),
+            // Voice mode's words take the draft's place the same way.
+            None => self.voice_shown(agent),
+        }
     }
 
     /// The text in the input's place, `height` tall, its end kept in view.

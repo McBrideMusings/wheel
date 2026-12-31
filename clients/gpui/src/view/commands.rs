@@ -157,7 +157,7 @@ impl Client {
             "change-pane-folder" => if routing { has_pane() } else { self.focused_leaf().is_some_and(|l| self.can_change_folder(&l.kind)) },
             "switch-view" => self.focused_leaf().is_some_and(|l| self.other_view(&l).is_some()),
             // Voice talks to another agent and the keyboard is in an agent pane (spike voice-away-mac, Moved).
-            "voice-here" => self.focused_leaf().and_then(|l| l.agent).is_some_and(|a| self.voice_slot(&a) == crate::voice::Slot::Hidden),
+            "voice-here" => self.focused_leaf().and_then(|l| l.agent).is_some_and(|a| self.voice.is_some() && !self.voiced(&a)),
             "reload-pane" => if routing { has_pane() } else { self.focused_leaf().is_some_and(|l| crate::pane_header::Control::Reload.applies(crate::pane_header::leaf_kind(&l)) && self.can_reload(&l)) },
             other if header_item(other).is_some() => {
                 let Some(leaf) = self.focused_leaf() else { return false };

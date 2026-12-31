@@ -55,7 +55,7 @@ pub enum Effect {
 }
 
 /// The most levels kept for the waveform: more bars than the widest composer draws.
-const LEVELS: usize = 240;
+pub const LEVELS: usize = 240;
 
 /// The recording as it is heard: what the composer shows before the words are its draft's.
 #[derive(Clone, Debug, Default, PartialEq)]

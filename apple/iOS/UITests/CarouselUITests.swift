@@ -39,18 +39,12 @@ final class CarouselUITests: XCTestCase {
         app.openSpace()
         expectPages("[grid] grid popped popped tray")
 
-        // Voice mode over the first page keeps a swipe right: it is drawn with no audio, on a relaunch.
+        // Voice mode is the first page's composer, drawn with no audio, on a relaunch; the pages swipe as ever.
         app.terminate()
         app.launchEnvironment["WHEEL_VOICE_SHOT"] = "listening"
         app.relaunchFromKeychain()
         app.openSpace()
-        let layer = app.descendants(matching: .any)["voice layer"].firstMatch
-        XCTAssertTrue(layer.waitForExistence(timeout: 10), "voice mode covers the agent page")
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.4))
-            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.4)),
-                   withVelocity: .fast, thenHoldForDuration: 0)
-        Thread.sleep(forTimeInterval: 2)
-        XCTAssertTrue(layer.exists, "a swipe right on voice mode did not go home")
+        XCTAssertTrue(app.buttons["voice end"].waitForExistence(timeout: 10), "the composer shows voice mode")
         app.terminate()
         app.launchEnvironment["WHEEL_VOICE_SHOT"] = nil
         app.relaunchFromKeychain()
