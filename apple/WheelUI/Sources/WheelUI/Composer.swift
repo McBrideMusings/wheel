@@ -193,9 +193,19 @@ public struct Composer: View {
     }
 
     /// The refusal, else voice mode's row, else what dictation is doing.
+    private func errorText(_ error: String) -> some View {
+        Text(error).font(ChatFont.meta).foregroundStyle(Racks.Tone.stopped.color)
+    }
+
+    /// The button row's words. The phone's row has no room to say why something failed, so its error has a line above.
     @ViewBuilder private var statusLine: some View {
-        if let error {
-            Text(error).font(ChatFont.meta).foregroundStyle(Racks.Tone.stopped.color).lineLimit(2)
+        #if os(macOS)
+        let rowError = error
+        #else
+        let rowError: String? = nil
+        #endif
+        if let rowError {
+            errorText(rowError).lineLimit(2)
         } else if let talking {
             talking.row
         } else if let note = dictationNote {
@@ -290,6 +300,12 @@ public struct Composer: View {
             if !attachments.isEmpty {
                 AttachmentChips(attachments: attachments, remove: removeAttachment, retry: retryAttachment)
             }
+            #if os(iOS)
+            if let error {
+                errorText(error).fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 5).accessibilityIdentifier("composer error")
+            }
+            #endif
             // One view per place, the same in both shapes: a control that moved in the tree would drop the sheet it holds open.
             ComposerRows(collapsed: collapsed) {
                 ZStack(alignment: .topLeading) {

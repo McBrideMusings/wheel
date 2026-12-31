@@ -40,6 +40,8 @@ struct VoicePill: View {
         .overlay(Capsule().strokeBorder(Color.primary.opacity(0.1)))
         .shadow(color: .black.opacity(0.15), radius: 8, y: 2)
         .padding(.horizontal, 12)
+        // Without this the container's identifier replaces the orb's and the buttons'.
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("voice pill")
     }
 }

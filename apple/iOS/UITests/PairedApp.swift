@@ -52,7 +52,7 @@ extension XCUIApplication {
 
     /// The hittable one among `all`. A header still sliding in has no point to hit, and asking
     /// XCTest whether it is hittable fails the test, so only those on screen are asked.
-    private func onScreen(_ all: XCUIElementQuery) -> XCUIElement {
+    func onScreen(_ all: XCUIElementQuery) -> XCUIElement {
         let screen = windows.firstMatch.frame
         return all.allElementsBoundByIndex.first {
             screen.contains(CGPoint(x: $0.frame.midX, y: $0.frame.midY)) && $0.isHittable
