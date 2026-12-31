@@ -124,8 +124,9 @@ Row cards 26 · composer 26 · permission card 24 · sheets 34 (top) · preview 
 ### 4.1 Panes button and overview
 
 - **Button:** in the header's pill. The shown pane's tile in front and one sliver behind it per other pane of the space, three at most. An orange dot = another pane needs you.
-- **Overview:** takes the page's place: one page per space of the session, swiped sideways, with a dot per space at the foot (orange = it needs you). A page: PANES, each pane's icon, name and detail line, a check on the shown one, an orange dot on a waiting one; AGENTS, the space's agents, most in need first, with the backgrounded ones behind "Show <n> backgrounded".
-- **Overview header:** the space name over `session · machine` · a pill with a round **+** (a menu that makes an agent, terminal, browser or empty pane in the space on screen) and the lit panes button, which closes the overview onto that space. No back button.
+- **Overview:** a state of the page: it fades in where the page was. One page per space of the session, swiped sideways, with a dot per space at the foot (orange = it needs you). A page: NEEDS YOU, the chat's permission card for each asker waiting, backgrounded or not, headed "<name> wants to run", its title opening the asker's pane; PANES, each pane's icon, name and detail line, a check on the shown one, an orange dot on a waiting one; AGENTS, the space's other agents on those pages, most in need first.
+- **Overview header:** the page's own: ✕ (home), the space name over `session · machine`, and the pill with the panes button, in the same place and lit, and a ⋯ holding Rename Space, Move to Session and Close Space. A tap on the lit button closes the overview onto that space.
+- **Foot:** a tray button at the bottom left with the number of backgrounded panes (every kind), which opens a sheet of them as rows, with an orange dot while one waits, dimmed when there are none; a round **+** at the bottom right, a menu that makes an agent, terminal, browser or empty pane in the space on screen.
 
 ### 4.2 Header
 
@@ -178,6 +179,7 @@ A small line under the last message: "Waiting on you" in orange. Under it, while
   - an orange dot on the eye button
   - the needs-you section in the Agents view
   - an orange dot on the header's panes button and on the pane's row in the panes list
+  - the Needs you section at the top of the panes overview, and an orange dot on its tray button for a backgrounded pane
   - a notification / Live Activity (designed earlier, not in this set)
 
   There is no in-pane toast.

@@ -21,7 +21,7 @@ struct AgentPane: View {
     @State private var requestShown: PermInfo?
     /// The pane's height, which a request's card takes its share of; less with the keyboard up.
     @State private var paneHeight: CGFloat = 0
-    private static let requestShare: CGFloat = 0.5
+    static let requestShare: CGFloat = 0.5
     /// The transcript row of the tool call whose sheet is open.
     @State private var toolRow: ToolRowID?
     @AppStorage(ComposerButtons.dictation) private var showsDictation = true
@@ -141,14 +141,7 @@ struct AgentPane: View {
         .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { paneHeight = $0 }
         // The Racks style is dark only (HANDOFF.md §1); the chat's system colours follow it.
         .environment(\.colorScheme, .dark)
-        .sheet(item: $requestShown) { perm in
-            RequestSheet(perm: perm, name: model.askerName(perm.agent), mcp: perm.mcpCard(machine: model.serverName), logo: model.mcpLogo) { perm, choice in
-                model.answer(perm, choice)
-                requestShown = nil
-            }
-            .presentationDetents([.large])
-            .presentationDragIndicator(.visible)
-        }
+        .requestSheet($requestShown, model: model)
         .sheet(isPresented: $tasksOpen) {
             TasksSheet(model: model, chat: chat) { tasksOpen = false }
         }
@@ -288,17 +281,41 @@ struct PermissionCard: View {
     var asker: String?
     /// How tall the request may stand before it scrolls.
     let cap: CGFloat
+    /// Opens the asker's pane from the card's title; nil on the asker's own page.
+    var open: (() -> Void)?
     /// Opens the request over the whole screen.
     let expand: () -> Void
+
+    private var heading: some View {
+        Group {
+            if open != nil {
+                // Off the asker's page the title names it, and a long name gives up its tail, never the verb.
+                HStack(spacing: 4) {
+                    Text(name).lineLimit(1)
+                    Text(mcp.map { $0.heading.prefix(1).lowercased() + $0.heading.dropFirst() } ?? (perm.isQuestion ? "asks" : "wants to run"))
+                        .lineLimit(1).layoutPriority(1)
+                }
+            } else {
+                Text(asker.map { mcp == nil ? $0 : "\(name) \(mcp!.heading.prefix(1).lowercased() + mcp!.heading.dropFirst())" } ?? mcp?.heading ?? (perm.isQuestion ? "\(name) asks" : "Wants to run"))
+            }
+        }
+        .font(.system(size: Racks.TypeRole.sectionHeader.size, weight: .semibold))
+        .foregroundStyle(Racks.Tone.needsYou.color)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: Racks.Space.gap) {
             HStack(spacing: Racks.Space.gapSmall) {
                 Circle().fill(Racks.Tone.needsYou.color).frame(width: Racks.Chat.permissionDot, height: Racks.Chat.permissionDot)
-                Text(asker.map { mcp == nil ? $0 : "\(name) \(mcp!.heading.prefix(1).lowercased() + mcp!.heading.dropFirst())" } ?? mcp?.heading ?? (perm.isQuestion ? "\(name) asks" : "Wants to run"))
-                    .font(.system(size: Racks.TypeRole.sectionHeader.size, weight: .semibold))
-                    .foregroundStyle(Racks.Tone.needsYou.color)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                if let open {
+                    Button(action: open) { heading.frame(minHeight: Racks.Space.hitTarget).contentShape(Rectangle()) }
+                        .buttonStyle(.plain)
+                        .padding(.vertical, -Racks.Space.hitTarget / 4)
+                        .accessibilityIdentifier("permission open")
+                } else {
+                    heading
+                }
                 if count > 1 {
                     Text("+\(count - 1) more").racksFont(.caption).foregroundStyle(Racks.Tone.textTertiary.color)
                 }
