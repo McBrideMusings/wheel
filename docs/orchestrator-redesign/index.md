@@ -275,7 +275,7 @@ The gear opens Settings directly. Snippets, notifications and devices all live h
 
 ### 8.9 Voice mode
 
-Voice is a full-screen mode that any agent view can switch to; the orchestrator is the main user. There is no in-chat voice bar. Decisions already made: transcription on the device on both phone and Mac (text goes over the wire, not audio), but not Apple's built-in speech recognition; one voice client active at a time; a system voice for replies, no voice cloning; on iOS it keeps running in the background through an active audio session.
+Voice is a mode of an agent chat's composer that any agent view can switch on; the orchestrator is the main user. The chat stays on screen, the keyboard closes, and a waveform takes the message box's place in the composer's button row. Decisions already made: transcription on the device on both phone and Mac (text goes over the wire, not audio), but not Apple's built-in speech recognition; one voice client active at a time; a system voice for replies, no voice cloning; on iOS it keeps running in the background through an active audio session.
 
 **How a conversation flows**
 - **It's the same chat.** Everything you say lands as your message and every reply is written to the chat, so voice and text can be mixed freely and the topic model (§4.2) applies unchanged. "Next" and "back to X" work by voice.
@@ -286,13 +286,9 @@ Voice is a full-screen mode that any agent view can switch to; the orchestrator 
 
 | | |
 |---|---|
-| ![](images/vo2-full.png) | **VO1 · Voice, listening.** The voice button in any agent's composer opens full-screen voice: an orb with its state and the topic. The panes icon, or swiping left, shows panes without stopping voice. Type instead, mute, end. |
-| ![](images/vo3-speak.png) | **VO2 · Speaking.** The spoken reply with a live caption; tap or talk to interrupt. |
-| ![](images/vo4-approve.png) | **VO3 · Approval by voice.** A one-line report for a reversible approval; a card plus a spoken question for an irreversible one. |
-| ![](images/vo5-show.png) | **VO4 · Showing a pane.** What it refers to appears above the orb; tap it to open full screen. |
-| ![](images/vo6-lock.png) | **VO5 · Locked.** Keeps listening with the screen locked; a Live Activity shows the state and topic, with mute and end. |
-| ![](images/vo7-panes.png) | **VO6 · Panes during voice.** Panes come back full screen and voice shrinks to a floating pill (orb, caption, mute, end). It keeps listening and speaking; tap the orb to return to full screen. |
-| ![](images/vo8-agent.png) | **VO7 · Voice on any agent.** Any agent view can switch to this: here a Spaces agent pane (W11482 in llama-broker). Same layout without the queue; the header names the agent and its space. |
+| ![](images/vo6-lock.png) | **Locked.** Keeps listening with the screen locked; a Live Activity shows the state and topic, with mute and end. |
+
+The screens are in [voice mode](../voice-mode/index.md).
 
 ## 9. Open items
 

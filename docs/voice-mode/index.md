@@ -114,7 +114,7 @@ The round button at the right end of the composer's lower row is voice mode whil
 1. Measure battery on the phone over a 10-minute voice session.
 2. Wheeld lock for one active voice client.
 3. Live Activity and audio session background on iOS.
-4. The part shared by every agent view: the waveform, captions, the pill, and the approval card.
+4. The approval card in voice mode, shared by every agent view.
 
 Design canvas: https://claude.ai/artifact/XfjmQGaLfjHkYHJ2338FcF (Mobile page, Voice mode row).
 

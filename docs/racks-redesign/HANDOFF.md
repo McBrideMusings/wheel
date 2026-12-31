@@ -24,7 +24,7 @@ Home (hosts → spaces → sessions)
 - No tab bar and no mode menu. Home is the hub; everything else is pushed from it or opened as a sheet.
 - **Inside a space**, panes are pages in a horizontal carousel; swiping moves between them. The header's **panes button** lists them (4.1). Backgrounded panes share the last page.
 - **Sheets** (R10–R13) open over the pane they belong to and use detents.
-- **Voice** is not a separate screen. It's an overlay mode of the current agent chat (R6).
+- **Voice** is not a separate screen. It's a mode of the current agent chat's composer (R6).
 
 ## 2. Screen inventory
 
@@ -34,7 +34,7 @@ Home (hosts → spaces → sessions)
 | R2 | `R-Agents.dc.html` | Agents view, opened from the eye. Sections Needs you / Working / Done. The first needs-you permission is expanded with the command, Deny and Allow, so it can be answered in one tap. Other needs-you rows have inline Reply or Review. |
 | R3 | `R-Chat.dc.html` | Agent chat. Header (4.2): ✕ · the pane's icon and name over `space · session · machine` · pill with the panes button + `•••`. Transcript: plain 17pt text with no bubbles for the agent, and faded **tool rows** (icon + grey text + ›). A floating button at top right shows the conversation in the terminal. Status line ("Waiting on you") over the rows of running tasks. The permission card sits **above the composer**, not in the transcript. Composer (4.6). |
 | R4 | `R-Terminal.dc.html` | Terminal pane: the header (4.2) over the Ghostty view. On an agent's terminal, a floating button at top right shows it as a chat. |
-| R6 | `R-Voice.dc.html` | Voice mode as an **overlay on the chat**. At the top, the agent's name and context and a panes button (badged with the number of waiting requests); in the middle, the voice orb, its state and, while it speaks, the caption (tap to interrupt); at the bottom, + · "Type instead…" · mute · red ✕ (end). The panes button, "Type instead…" or a swipe left shrinks it to a pill over the panes, which keeps listening and speaking. |
+| R6 | — | Voice mode in the agent chat's composer. The chat stays on screen and the keyboard closes; the composer's button row holds + · waveform (with what is heard above it) · state word · mute · ✕ (end). On any other pane, the panes list or home, voice floats as a pill that keeps listening and speaking. |
 | R7 | `R-Palette.dc.html` | Command palette: a rounded sheet with a search field. The selected row is highlighted in navy, with ⌘ shortcuts. |
 | R8 | `R-Browser.dc.html` | Browser pane: the header (4.2) over the page (4.10). `•••` opens a panel: address field, back, forward, reload, Home, Open in Default Browser, bookmarks, then the pane's and space's items. |
 | R9 | `R-Artifact.dc.html` | Artifact pane: the header (4.2) over the document. |
@@ -56,7 +56,7 @@ Typography: use **SF Pro** (the mockups use Inter as a stand-in) and **SF Mono**
 
 | Token | Hex | Use |
 |---|---|---|
-| `bg.list` | `#0A0D12` | Home, Agents view, voice backdrop |
+| `bg.list` | `#0A0D12` | Home, Agents view |
 | `bg.pane` | `#0E111A` | Chat, terminal, panes, editor |
 | `surface.card` | `#1E2025` | Row cards, permission card, composer |
 | `surface.control` | `#1A1D23` | Header pills and round buttons |
