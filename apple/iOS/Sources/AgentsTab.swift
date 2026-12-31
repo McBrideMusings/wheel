@@ -45,36 +45,29 @@ extension PhoneModel {
     }
 }
 
-/// The agents' tiles in the order given. `showsState` puts each one's state, and a backgrounded tag, where the space
-/// would be: the panes list lists one space's agents.
+/// The panes list's agent tiles, in the order given.
 struct AgentTiles: View {
     let model: PhoneModel
     let rows: [AgentRow]
-    let place: String
-    var showsState = false
     let done: () -> Void
 
     var body: some View {
         ForEach(rows) { row in
-            AgentTile(model: model, row: row, chat: model.chats[row.agent], place: place, showsState: showsState, done: done)
+            AgentTile(model: model, row: row, chat: model.chats[row.agent], done: done)
         }
     }
 }
 
 /// One agent: its program's logo (orange when it needs the person), its conversation's title, the
-/// system spinner while it works and its space at the right; then its last message to the person,
-/// two lines, three while it waits. A waiting request adds the command and Deny, Allow and an
-/// open control. A tap anywhere else opens the agent's pane.
+/// system spinner while it works and its state at the right; then its last message to the person,
+/// two lines, three while it waits. A tap opens the agent's pane.
 private struct AgentTile: View {
     let model: PhoneModel
     let row: AgentRow
     let chat: AgentChat?
-    let place: String
-    let showsState: Bool
     let done: () -> Void
 
     private var needsYou: Bool { row.rank == .needsYou }
-    private var waiting: PermInfo? { needsYou ? row.perm : nil }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -85,25 +78,13 @@ private struct AgentTile: View {
                         if let name = row.space.paneNames[row.pane] { Text(name).font(.body.weight(.semibold)).foregroundStyle(.primary) }
                         else if let chat { ChatTitle(chat: chat, fallback: AgentInfo.title(of: row.harness)) }
                         else { Text(AgentInfo.title(of: row.harness)).font(.body.weight(.semibold)) }
-                        if showsState, row.backgrounded {
-                            Text("backgrounded").font(.caption2).foregroundStyle(.secondary)
-                                .padding(.horizontal, 5).padding(.vertical, 1)
-                                .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(.quaternary))
-                                .accessibilityIdentifier("tile backgrounded")
-                        }
                         Spacer(minLength: 8)
                         if row.rank == .working {
                             ProgressView().controlSize(.small).accessibilityIdentifier("working spinner")
                         }
-                        if showsState {
-                            Text(row.rank.title).font(.caption)
-                                .foregroundStyle(needsYou ? AnyShapeStyle(Color.orange) : AnyShapeStyle(.secondary))
-                                .accessibilityIdentifier("tile state")
-                        } else {
-                            Label(row.space.name, systemImage: "folder")
-                                .font(.caption).foregroundStyle(.secondary)
-                                .labelStyle(SpaceLabelStyle())
-                        }
+                        Text(row.rank.title).font(.caption)
+                            .foregroundStyle(needsYou ? AnyShapeStyle(Color.orange) : AnyShapeStyle(.secondary))
+                            .accessibilityIdentifier("tile state")
                     }
                     .lineLimit(1)
                     if let chat { LastMessage(chat: chat, lines: needsYou ? 3 : 2) }
@@ -113,15 +94,6 @@ private struct AgentTile: View {
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("agentrow \(row.agent)")
-            if let perm = waiting {
-                if perm.isQuestion {
-                    Text(perm.title).font(.subheadline).lineLimit(3)
-                } else {
-                    Text(perm.shownTitle).font(.footnote.monospaced()).foregroundStyle(.orange).lineLimit(3)
-                        .accessibilityIdentifier("tile command")
-                }
-                TileChoices(perm: perm, answer: model.answer, open: open)
-            }
         }
         .padding(14)
         .background(needsYou ? AnyShapeStyle(Color.orange.opacity(0.08)) : AnyShapeStyle(.background.secondary),
@@ -133,16 +105,9 @@ private struct AgentTile: View {
     }
 
     private func open() {
-        Log.info("\(place): open \(row.agent) in \(row.space.id)/\(row.pane)")
+        Log.info("panes list: open \(row.agent) in \(row.space.id)/\(row.pane)")
         model.focus(space: row.space.id, pane: row.pane)
         done()
-    }
-}
-
-/// The space at a tile's right: the folder icon before the name, both muted.
-private struct SpaceLabelStyle: LabelStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        HStack(spacing: 4) { configuration.icon; configuration.title }
     }
 }
 
@@ -153,36 +118,6 @@ struct ChatTitle: View {
 
     var body: some View {
         Text(chat.title ?? fallback).font(.body.weight(.semibold)).foregroundStyle(.primary)
-    }
-}
-
-/// A waiting request's answers on a tile: Deny, a filled Allow and an open control, equal and 44 pt
-/// tall. A question has no Deny or Allow: the open control takes the person to its choices.
-private struct TileChoices: View {
-    let perm: PermInfo
-    let answer: (PermInfo, String) -> Void
-    let open: () -> Void
-
-    var body: some View {
-        HStack(spacing: 10) {
-            if !perm.isQuestion {
-                if let deny = PermissionKey.deny.option(in: perm) {
-                    Button { answer(perm, deny.id) } label: { Text("Deny").frame(maxWidth: .infinity, minHeight: 44) }
-                        .buttonStyle(.bordered)
-                        .accessibilityIdentifier("tile deny")
-                }
-                if let allow = PermissionKey.allow.option(in: perm) {
-                    Button { answer(perm, allow.id) } label: { Text("Allow").frame(maxWidth: .infinity, minHeight: 44) }
-                        .buttonStyle(.borderedProminent)
-                        .accessibilityIdentifier("tile allow")
-                }
-            }
-            Button(action: open) { Image(systemName: "eye").frame(maxWidth: .infinity, minHeight: 44) }
-                .buttonStyle(.bordered)
-                .accessibilityLabel("Open")
-                .accessibilityIdentifier("tile open")
-        }
-        .controlSize(.large)
     }
 }
 

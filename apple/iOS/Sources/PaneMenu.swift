@@ -232,9 +232,13 @@ struct SpaceItems: View {
     var run: (@escaping () -> Void) -> Void = { $0() }
     /// A menu of the space alone sets Close Space apart; the pane menu's one line is between pane and space.
     var separatesClose = false
+    /// The panes overview has a + of its own.
+    var offersNewPane = true
 
     var body: some View {
-        Button("New Pane", systemImage: "plus.square.on.square") { run { model.newPane(in: space.id) } }
+        if offersNewPane {
+            Button("New Pane", systemImage: "plus.square.on.square") { run { model.newPane(in: space.id) } }
+        }
         Button("Rename Space", systemImage: "pencil") { run(rename) }
         let others = model.sessions.filter { $0.id != model.sessions.session(of: space.id)?.id }
         // A submenu ignores `disabled`, so with no server it gives way to a button that is off.

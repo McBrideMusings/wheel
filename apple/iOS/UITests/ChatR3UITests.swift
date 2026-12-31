@@ -173,7 +173,7 @@ final class ChatR3UITests: XCTestCase {
         app.swipeDown(velocity: .fast)
         XCTAssertTrue(waitGone(app.descendants(matching: .any)["agent-card"]), "the card closes")
         stack.tap()
-        XCTAssertTrue(waitUntil { !stack.isHittable }, "the panes stack opens the panes list")
+        XCTAssertTrue(waitUntil { app.panesOpener.isSelected }, "the panes stack opens the panes list and reads as on")
         sync("done")
     }
 

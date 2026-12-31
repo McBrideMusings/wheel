@@ -10,6 +10,8 @@ struct PaneStackButton: View {
     /// How many other panes the space holds.
     let behind: Int
     let needsYou: Bool
+    /// The panes overview is showing: the button reads as switched on.
+    var on = false
     let action: () -> Void
 
     static let maxSlivers = 3
@@ -32,6 +34,7 @@ struct PaneStackButton: View {
                     .offset(y: Self.step * CGFloat(slivers) / 2)
             }
             .frame(width: Racks.Chat.headerInnerWidth, height: Racks.Chat.headerInner)
+            .background(on ? Racks.Tone.surfaceSelected.color : .clear, in: Capsule())
             .overlay(alignment: .topTrailing) {
                 if needsYou {
                     Circle().fill(Racks.Tone.needsYou.color).frame(width: 7, height: 7)
@@ -44,6 +47,7 @@ struct PaneStackButton: View {
         .buttonStyle(.plain)
         .accessibilityLabel("Panes")
         .accessibilityValue(needsYou ? "\(behind + 1) panes, one needs you" : "\(behind + 1) panes")
+        .accessibilityAddTraits(on ? .isSelected : [])
         .accessibilityIdentifier("panes button")
     }
 }
@@ -80,5 +84,25 @@ extension PhoneModel {
     /// A page header's second line: the space, the session it is in and the machine it is on.
     var pageSubtitle: String {
         [activeSpace?.name, shownSession?.name, serverName].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+}
+
+extension SpaceInfo {
+    /// The grid's panes in reading order, then each popped window's.
+    var onScreenPanes: [(id: String, kind: PaneKind)] { root.readingOrder + popped.flatMap(\.readingOrder) }
+    var backgroundedPanes: [(id: String, kind: PaneKind)] { backgrounded.flatMap(\.panes) }
+}
+
+extension PhoneModel {
+    /// The panes button of `space`, with `shown` in front.
+    func paneStack(_ space: SpaceInfo?, shown: (id: String, kind: PaneKind)?, on: Bool = false,
+                   action: @escaping () -> Void) -> PaneStackButton {
+        let others = (space?.onScreenPanes ?? []).filter { $0.id != shown?.id }
+        return PaneStackButton(kind: shown?.kind ?? .empty, behind: others.count, needsYou: anyNeedsYou(others), on: on, action: action)
+    }
+
+    /// Whether one of `panes` waits on the person.
+    func anyNeedsYou(_ panes: [(id: String, kind: PaneKind)]) -> Bool {
+        panes.contains { if case .needsYou = paneStatus($0.id) { true } else { false } }
     }
 }

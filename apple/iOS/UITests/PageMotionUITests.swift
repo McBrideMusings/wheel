@@ -27,7 +27,7 @@ final class PageMotionUITests: XCTestCase {
         let list = app.descendants(matching: .any)["panes list"]
         XCTAssertTrue(list.waitForExistence(timeout: 5), "the panes list opens")
         pause()
-        app.buttons["overview close"].tap()
+        app.panesOpener.tap()
         XCTAssertTrue(list.waitForNonExistence(timeout: 5), "the lit button closes the panes list")
         pause()
 

@@ -116,10 +116,11 @@ struct SpaceCarousel: View {
                     overview
                         .modifier(notices(keptTop: 0, hasPanes: !pages.panes.isEmpty || !pages.tray.isEmpty))
                         .background(Racks.Tone.bgPane.color.ignoresSafeArea())
-                        .pageTransition(.trailing)
+                        // A state of the page, not a page over it: it fades in place.
+                        .transition(.opacity)
                 }
             }
-            .animation(PageMotion.arrive, value: panesOpen)
+            .animation(PageMotion.fade, value: panesOpen)
         }
         .overlay {
             ZStack {
@@ -185,6 +186,9 @@ struct SpaceCarousel: View {
         } close: { space in
             if let space, space != model.activeSpace?.id { model.select(space: space) }
             panesOpen = false
+        } goHome: {
+            panesOpen = false
+            goHome()
         }
     }
 
@@ -273,9 +277,7 @@ struct SpaceCarousel: View {
 
     /// The panes button for the page showing `pane`: its tile in front, a sliver behind it per other pane.
     private func stack(shown pane: (id: String, kind: PaneKind)) -> PaneStackButton {
-        let others = pages.panes.filter { $0.id != pane.id }
-        let waiting = others.contains { if case .needsYou = model.paneStatus($0.id) { true } else { false } }
-        return PaneStackButton(kind: pane.kind, behind: others.count, needsYou: waiting, action: openPanes)
+        model.paneStack(model.activeSpace, shown: pane, action: openPanes)
     }
 
     private func openPanes() {
@@ -352,10 +354,6 @@ struct SpaceCarousel: View {
         return shown == Pages.trayID ? openTray : shown
     }
 
-    private func trayNeedsYou(_ tray: [(id: String, kind: PaneKind)]) -> Bool {
-        tray.contains { if case .needsYou = model.paneStatus($0.id) { true } else { false } }
-    }
-
     /// The pages' positions for a check, and VoiceOver's swipe up and down through them.
     private func pagesProbe(pages: Pages) -> some View {
         let ids = pages.pageIDs
@@ -368,7 +366,7 @@ struct SpaceCarousel: View {
         return Color.clear
             .accessibilityElement()
             .accessibilityLabel("Pages")
-            .accessibilityValue(pages.positions(current: index, trayNeedsYou: trayNeedsYou(pages.tray)))
+            .accessibilityValue(pages.positions(current: index, trayNeedsYou: model.anyNeedsYou(pages.tray)))
             .accessibilityIdentifier("pages")
             .accessibilityAdjustableAction { direction in
                 switch direction {
@@ -902,7 +900,7 @@ private struct Pages {
     init(_ space: SpaceInfo?) {
         grid = space?.root.readingOrder ?? []
         popped = space?.popped.flatMap(\.readingOrder) ?? []
-        tray = space?.backgrounded.flatMap(\.panes) ?? []
+        tray = space?.backgroundedPanes ?? []
     }
 
     var panes: [(id: String, kind: PaneKind)] { grid + popped }

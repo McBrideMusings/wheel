@@ -30,7 +30,7 @@ final class PaneFeedUITests: XCTestCase {
         app.panesOpener.tap()
         Thread.sleep(forTimeInterval: 2)
         sync("covered")
-        app.buttons["overview close"].tap()
+        app.panesOpener.tap()
         stop.tap()
         XCTAssertTrue(stop.waitForNonExistence(timeout: 10), "the frame goes once stopped")
         sync("stopped")

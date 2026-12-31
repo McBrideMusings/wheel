@@ -117,3 +117,17 @@ struct RequestText: View {
         }
     }
 }
+
+extension View {
+    /// The whole request of `shown`, one of `model`'s, over the screen; an answer closes it.
+    func requestSheet(_ shown: Binding<PermInfo?>, model: PhoneModel) -> some View {
+        sheet(item: shown) { perm in
+            RequestSheet(perm: perm, name: model.askerName(perm.agent), mcp: perm.mcpCard(machine: model.serverName), logo: model.mcpLogo) { perm, choice in
+                model.answer(perm, choice)
+                shown.wrappedValue = nil
+            }
+            .presentationDetents([.large])
+            .presentationDragIndicator(.visible)
+        }
+    }
+}

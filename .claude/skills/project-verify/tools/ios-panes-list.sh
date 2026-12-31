@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Phone panes button and list (wheel-v0aj): the button's orange dot, the list's pane rows and flat agent tiles
-# sorted by need with the backgrounded ones behind a toggle, Allow and Deny answered from a tile, and a row or tile
+# Phone panes button and overview: the button's orange dot, toggling in place, the list's pane rows and agent tiles,
+# a waiting request's card under Needs you answered with Allow and Deny, the backgrounded tray, and a row or tile
 # tap taking the phone to a popped-out, a backgrounded and another space's pane, driven with real taps by
 # WheelPhoneUITests/PanesListUITests against this script's own wheeld. At each step the test writes
 # `$SYNC/step-<name>`; this script changes and checks wheeld, then acknowledges.
@@ -72,7 +72,7 @@ if step list; then
   check "phone.log has the panes button's tap" plog "page header: panes"
   check "phone.log has the list opening on three panes" plog "panes list open: 3 panes"
   check "phone.log lists the panes, then the agents, needs you first" plog "panes list: wheel: panes .$P1, $P2, $P3., agents $N4=Needs you(bg), $N2=Working"
-  check "phone.log has the backgrounded toggle" plog "panes list: show 1 backgrounded"
+  check "phone.log has the request under needs you" plog "panes list: wheel: needs you .$PERM4."
   ack list
 fi
 if step allowed; then
@@ -84,15 +84,19 @@ if step allowed; then
   wait_status "$P1" needs_you "$N1 needs the person"
   ack allowed
 fi
+if step open-title; then
+  expect_phone "the card's title shows $P1" "$P1"
+  ack open-title
+fi
 if step denied; then
-  eq "a needs-you tile's last message is three lines" "$(lines_seen needs-you)" 3
   for _ in $(seq 1 40); do transcript_has "$N1" "permission: deny" && break; sleep 0.25; done
   check "Deny denied $N1's request" transcript_has "$N1" "permission: deny"
   ack denied
 fi
 if step open-backgrounded; then
-  expect_phone "the backgrounded tile shows $P4 on the last page" "$P4"
-  check "phone.log has the tile tap" plog "panes list: open $N4 in $S/$P4"
+  expect_phone "the tray's row shows $P4 on the last page" "$P4"
+  check "phone.log has the tray opening" plog "overview: tray open wheel 1"
+  check "phone.log has the tray row tap" plog "backgrounded tray: open $P4"
   ack open-backgrounded
 fi
 if step open-popped; then
