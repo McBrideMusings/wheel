@@ -62,7 +62,6 @@ public final class VoiceSession {
     public private(set) var agent: String?
     /// The pane's label and its "space · harness" line, for the header.
     public private(set) var title = ""
-    public private(set) var subtitle = ""
     /// Why voice mode closed on its own, or was refused; shown by the composer until the next open.
     public private(set) var notice: String?
     /// No voice agent (it ended, or never started): finished replies are read out in full instead.
@@ -102,13 +101,12 @@ public final class VoiceSession {
     public static func streams(by ops: Set<String>) -> Bool { ops.contains("voice_said") }
 
     /// The button on the composer: claim the lease, then listen. `streamed`: the server sends `voice_said`.
-    public func open(agent: String, title: String, subtitle: String, heard: Int, streamed: Bool, key: String = "voice") {
+    public func open(agent: String, title: String, heard: Int, streamed: Bool, key: String = "voice") {
         guard stage == .off, transport != nil, !Dictation.shared.holdsMic else { return }
         stage = .claiming
         leaseKey = key
         self.agent = agent
         self.title = title
-        self.subtitle = subtitle
         notice = nil
         mine = nil
         lastHeard = heard
@@ -155,6 +153,9 @@ public final class VoiceSession {
     }
 
     /// The connection, the pane or the app view went away: stop the audio; wheeld frees a lease its connection held.
+    /// Forget why voice mode ended: the person has moved on.
+    public func dismissNotice() { notice = nil }
+
     public func end(_ notice: String? = nil) {
         guard stage != .off else { return }
         finish(notice: notice, releasing: stage == .on && transport != nil)
@@ -340,10 +341,9 @@ extension Voice {
 extension VoiceSession {
     /// A check's stand-in for the lease: voice mode on over `agent` with nothing claimed, so a screenshot
     /// reaches the composer.
-    public func demoOn(agent: String, title: String, subtitle: String) {
+    public func demoOn(agent: String, title: String) {
         self.agent = agent
         self.title = title
-        self.subtitle = subtitle
         stage = .on
     }
 }

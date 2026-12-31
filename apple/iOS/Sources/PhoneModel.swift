@@ -1676,6 +1676,7 @@ final class PhoneModel {
         guard !text.isEmpty, deliver(chat, text, attachments: paths.count, unsent: "Not connected to the Mac; your message is still in the box.") else { return }
         chat.draft = ""
         tray?.sent()
+        voice.dismissNotice()
     }
 
     /// Send `reply` (a suggested-reply chip) as the agent's next message, leaving the draft and its files in the box.
@@ -1703,15 +1704,13 @@ final class PhoneModel {
     var voiceOffered: Bool { isConnected && VoiceSession.offered(by: serverOffer.ops) }
 
     /// The composer's round button with an empty field: voice mode over `pane`'s agent.
-    func openVoice(_ chat: AgentChat, pane: String, harness: String) {
+    func openVoice(_ chat: AgentChat, pane: String) {
         if voice.transport == nil { voice.transport = voiceTransport }
         // Voice needs no keyboard: it closes as the composer turns to listening.
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         voicePane = pane
-        let space = spaces.first { $0.allPanes.contains { $0.id == pane } }?.name
         voice.open(agent: chat.name,
                    title: paneTitle(pane),
-                   subtitle: [space, harness].compactMap { $0 }.joined(separator: " · "),
                    heard: Voice.shared.said?.id ?? 0,
                    streamed: VoiceSession.streams(by: serverOffer.ops),
                    key: VoiceSession.key(by: serverOffer.ops))
@@ -1726,9 +1725,8 @@ final class PhoneModel {
             Dictation.shared.demoRecording(for: pane)
             return
         }
-        let space = spaces.first { $0.allPanes.contains { $0.id == pane } }?.name
         voice.transport = voiceTransport
-        voice.demoOn(agent: chat.name, title: AgentInfo.title(of: chat.name), subtitle: [space, "claude"].compactMap { $0 }.joined(separator: " · "))
+        voice.demoOn(agent: chat.name, title: AgentInfo.title(of: chat.name))
         let reply = "The tests pass. I changed the parser to read the lease key first, and nothing else needed to move."
         switch shot {
         case "asking": Voice.shared.start(for: chat.name)

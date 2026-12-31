@@ -502,13 +502,15 @@ impl Client {
             let time = if self.reduce_motion {
                 0.
             } else {
-                window.request_animation_frame();
+                wheel_views::status::request_ambient_frame(window, cx);
                 std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0., |d| (d.as_millis() % 100_000) as f32 / 1000.)
             };
             waveform::waveform(&ripple(time), look.color)
         } else {
             waveform::waveform(if live { &v.levels } else { &[] }, look.color)
         };
+        // Why voice stopped shows where its state does.
+        let (word, colour) = v.problem.as_deref().map_or((look.word, look.color), |why| (why, crate::racks::STOPPED));
         let row = div().id(gpui::ElementId::Name(format!("voice-orb-{agent}").into())).relative().flex_1().min_w_0().flex().items_center().gap(px(8.)).pl(px(8.)).cursor_pointer()
             .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
                 cx.stop_propagation();
@@ -517,7 +519,7 @@ impl Client {
             }))
             .child(bars)
             // In a narrow pane the word gives way first.
-            .child(div().flex_shrink(1.).min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap().text_xs().text_color(rgb(look.color)).child(look.word))
+            .child(div().flex_shrink(1.).min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap().text_xs().text_color(rgb(colour)).child(word.to_owned()))
             .child(recorded(agent, "voice-orb", &self.controls))
             .child(recorded(agent, "voice-pill", &self.controls));
         Some(div().flex_1().min_w_0().flex().child(row))

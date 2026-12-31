@@ -159,7 +159,7 @@ struct AgentPane: View {
             Button("Download") { Voice.shared.download() }
             Button("Cancel", role: .cancel) { model.voice.close() }
         } message: {
-            Text("Voice mode listens and transcribes on this iPhone. Wheel downloads \(Voice.shared.modelsMissing.map { "\($0.name) (\($0.size), from \($0.source))" }.joined(separator: " and ")) once. Your voice never leaves the phone; only the text you send does.")
+            Text("Voice mode listens and transcribes on this iPhone. Wheel downloads \(Voice.shared.modelsMissing.map { "\($0.name) (\($0.size), from \($0.source), into \($0.folder))" }.joined(separator: " and ")) once. Your voice never leaves the phone; only the text you send does.")
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("agent pane \(pane)")
@@ -203,7 +203,7 @@ struct AgentPane: View {
 
     /// Voice mode for this chat; nil where wheeld does not offer it.
     private var openVoice: (() -> Void)? {
-        model.voiceOffered ? { model.openVoice(chat, pane: pane, harness: harness) } : nil
+        model.voiceOffered ? { model.openVoice(chat, pane: pane) } : nil
     }
 
     private func hideKeyboard(_ how: String) {

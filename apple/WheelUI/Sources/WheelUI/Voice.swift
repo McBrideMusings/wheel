@@ -144,10 +144,11 @@ public final class Voice {
     public func setMuted(_ on: Bool) {
         muted = on
         audio?.muted = on
-        if on, phase == .hearing || phase == .transcribing { phase = .listening }
+        // A half-heard turn is dropped. A finished one still being transcribed is sent.
+        if on, phase == .hearing || overheard { dropTurn() }
+        if on, phase == .hearing { phase = .listening }
         // A turn being settled has already cleared its flags, so the reply is unducked whatever they say.
         if on { overheard = false; beganOverSpeech = false; audio?.duck(false) }
-        if on { dropTurn() }
         level = 0
     }
 

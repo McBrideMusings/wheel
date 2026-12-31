@@ -3252,7 +3252,9 @@ impl Client {
         if !expanded && self.perm_open.as_ref().is_some_and(|(_, host, ..)| Some(host.as_str()) == agent) {
             self.perm_open = None;
         }
-        let composer_h = if expanded { 0. } else { fit.height };
+        // The voiced composer stays: Mute and X must be in reach while the microphone is live.
+        let covered = expanded && !voiced;
+        let composer_h = if covered { 0. } else { fit.height };
         let look = self.composer_look_for(self.space_id.as_deref());
         let busy = agent.and_then(|a| self.transcripts.get(a)).is_some_and(Transcript::busy);
         let placeholder = crate::composer::placeholder(&look.placeholder, &self.pane_label(&p.leaf), busy, Some(self.keymap.symbol("dictate").as_str()).filter(|k| !k.is_empty() && !voiced));
@@ -3313,7 +3315,7 @@ impl Client {
         let tasks = self.task_strip(&p.leaf.id, agent, crate::running::corner_fits(r.w - 2. * PAD, reply_w), cx);
         let footer = FooterRow { items: footer_row_of_items, zone, height: footer_h, loading: agent.filter(|a| t.is_none_or(|t| t.footer.is_none()) && self.footer_texts(a).is_empty()).map(|_| self.footer_skeleton(self.space_id.as_deref())) };
         // The hint, snippets and chips are covered with the composer.
-        let chips_h = if !expanded { self.above_composer_height(agent, box_w - 2. * PAD) } else { 0. };
+        let chips_h = if !covered { self.above_composer_height(agent, box_w - 2. * PAD) } else { 0. };
         let hint = agent.and_then(|_| composer::hint_line(&look.hint));
         let snippets = agent.and_then(|a| composer::snippet_row(a, &p.leaf.id, &look.snippets, &self.controls, cx));
         let chips = agent.zip(agent.and_then(|a| self.attachments.get(&self.keys.of(a)))).filter(|(_, tray)| !tray.is_empty()).map(|(a, tray)| composer::attachment_chips(a, tray, box_w - 2. * PAD, || title::symbol(&self.symbols, "doc", 14., crate::racks::TEXT_SECONDARY), &self.controls, cx));
@@ -3325,7 +3327,7 @@ impl Client {
         // Hidden while a request waits (HANDOFF.md §4.6): the card's buttons answer, and ⌘. still stops.
         let stop = agent.filter(|_| !asking).filter(|a| !voiced || busy || (self.holds_message(a) && self.voice_shown(a).is_none())).map(|a| {
             // Nothing is sent and voice mode is not opened while words are still being heard.
-            let state = if self.dictating(a).is_some() || self.voice_shown(a).is_some() { crate::composer::right_button(busy, false, false) } else { crate::composer::right_button(busy, self.holds_message(a), self.voice_offered() && !voiced) };
+            let state = if self.dictating(a).is_some() || self.voice_shown(a).is_some() { crate::composer::right_button(busy, false, false) } else { crate::composer::right_button(busy, self.holds_message(a), self.voice_offered() && !voiced && !self.speech.dictation.holds_mic()) };
             let (symbol, color) = composer::right_symbol(state);
             let button = composer::right_button(a, &p.leaf.id, state, title::symbol(&self.symbols, symbol, 11., color), &self.controls, cx);
             self.guarded(&format!("round-{a}"), button)
@@ -3377,7 +3379,7 @@ impl Client {
             (Some(list), Some(prompt)) => Some(div().flex_none().flex().flex_col().child(list).child(prompt)),
             (list, prompt) => list.or(prompt),
         };
-        (chat_foot(&p.leaf.id, agent, body, room, card, list, tasks.strip, Attach { hint, snippets, chips, plus, over }, Composer { width: box_w - 2. * PAD, fit, input, draft_overlay, middle, error, muted, config, ring, mic, stop, covered: expanded }, footer, &self.controls, cx), room)
+        (chat_foot(&p.leaf.id, agent, body, room, card, list, tasks.strip, Attach { hint, snippets, chips, plus, over }, Composer { width: box_w - 2. * PAD, fit, input, draft_overlay, middle, error, muted, config, ring, mic, stop, covered }, footer, &self.controls, cx), room)
     }
     /// Draw `part` of pane `pane`, for its cached view, and the room it takes when it is a chat's
     /// foot: what it records while drawing replaces what it recorded last time it drew.

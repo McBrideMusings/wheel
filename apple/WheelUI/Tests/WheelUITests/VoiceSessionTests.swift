@@ -36,7 +36,7 @@ import Testing
         let wire = Wire()
         let session = VoiceSession(engine: engine)
         session.transport = wire.transport
-        session.open(agent: "w5", title: "Claude", subtitle: "wheel · claude", heard: 0, streamed: streamed)
+        session.open(agent: "w5", title: "Claude", heard: 0, streamed: streamed)
         return (session, engine, wire)
     }
 
@@ -100,7 +100,7 @@ import Testing
         let wire = Wire()
         let session = VoiceSession(engine: engine)
         session.transport = wire.transport
-        session.open(agent: "w5", title: "", subtitle: "", heard: 3, streamed: false)
+        session.open(agent: "w5", title: "", heard: 3, streamed: false)
         session.claimed(owner: "c1")
         session.heard(Voice.Said(owner: "w5", text: "old", id: 3))
         #expect(!wire.log.contains { $0.hasPrefix("send") })
