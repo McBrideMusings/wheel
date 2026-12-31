@@ -1676,7 +1676,6 @@ final class PhoneModel {
         guard !text.isEmpty, deliver(chat, text, attachments: paths.count, unsent: "Not connected to the Mac; your message is still in the box.") else { return }
         chat.draft = ""
         tray?.sent()
-        voice.dismissNotice()
     }
 
     /// Send `reply` (a suggested-reply chip) as the agent's next message, leaving the draft and its files in the box.
@@ -1691,6 +1690,7 @@ final class PhoneModel {
             return false
         }
         chat.error = nil
+        voice.dismissNotice()
         chat.pinned = true
         let req = client.req()
         agentReqs[req] = chat.name
