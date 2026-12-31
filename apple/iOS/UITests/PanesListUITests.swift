@@ -41,11 +41,14 @@ final class PanesListUITests: XCTestCase {
         app.panesOpener.tap()
         XCTAssertTrue(any("panes list").waitForExistence(timeout: 5), "the panes button opens the list")
         XCTAssertTrue(app.buttons["new pane"].isEnabled, "the list's + makes a pane while the server answers")
-        let rows = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'pane row '"))
+        // Scoped to wheel's page: the pager keeps the next space's page in the tree.
+        let rows = page("wheel").buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'pane row '"))
         XCTAssertTrue(waitUntil { rows.count == 3 }, "a row for each of the three panes, have \(rows.count)")
         XCTAssertEqual(rows.element(boundBy: 0).value as? String, "shown", "the first pane is the one shown")
         XCTAssertEqual(rows.element(boundBy: 1).value as? String ?? "", "", "another pane is not shown")
-        let tiles = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'agent tile '"))
+        let anyTile = NSPredicate(format: "identifier BEGINSWITH 'agent tile '")
+        let tiles = page("wheel").descendants(matching: .any).matching(anyTile)
+        XCTAssertFalse(app.buttons["page back"].isHittable, "the overview has no back button")
         XCTAssertTrue(waitUntil { tiles.count == 3 }, "three tiles with the backgrounded one hidden, have \(tiles.count)")
         XCTAssertFalse(tile(backgrounded).exists, "the backgrounded agent is hidden")
         XCTAssertFalse(any("no agents").exists)
@@ -63,6 +66,7 @@ final class PanesListUITests: XCTestCase {
         let message = tile(replied).staticTexts["last message"]
         XCTAssertTrue(message.exists, "the replied agent's last message shows")
         lines("replied", message)
+        XCTAssertEqual(any("overview dots").value as? String, "1 of 2, wheel needs you", "wheel's dot marks the waiting agent")
         shot("list-hidden")
 
         // The toggle shows the backgrounded agent: needs you first, tagged backgrounded, with the command, Deny, Allow
@@ -109,10 +113,35 @@ final class PanesListUITests: XCTestCase {
         // A row opens its pane and closes the list: the popped-out one is on its page.
         app.panesOpener.tap()
         XCTAssertTrue(any("panes list").waitForExistence(timeout: 5))
-        app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'pane row '")).element(boundBy: 2).tap()
+        rows.element(boundBy: 2).tap()
         XCTAssertTrue(waitUntil { !self.any("panes list").exists }, "a row tap closes the list")
         expectPages(endingWith: "[popped] tray")
         sync("open-popped")
+
+        // A space that is not the active one offers its plugin views; the back returns to the overview.
+        app.panesOpener.tap()
+        XCTAssertTrue(any("panes list").waitForExistence(timeout: 5))
+        any("panes list").swipeLeft()
+        XCTAssertTrue(waitUntil { self.any("overview title").label.contains("alpha") }, "the swipe shows alpha")
+        let chip = page("alpha").buttons["view main"]
+        XCTAssertTrue(chip.waitForExistence(timeout: 10), "alpha's page offers its view")
+        chip.tap()
+        XCTAssertTrue(any("view page main").waitForExistence(timeout: 10), "the view opens from alpha's page")
+        sync("view-across")
+        app.buttons["view back"].tap()
+        XCTAssertTrue(waitUntil { !self.any("view page main").exists }, "back closes the view")
+
+        // The overview opens on the space the phone is in, and closing onto a space shows its last focused pane.
+        app.buttons["overview close"].tap()
+        XCTAssertTrue(waitUntil { self.app.pageTitle.label.contains("alpha") }, "closing lands on alpha")
+        app.panesOpener.tap()
+        XCTAssertTrue(waitUntil { (self.any("overview dots").value as? String ?? "").hasPrefix("2 of 2") }, "it opens on alpha, the second space, have '\(any("overview dots").value ?? "nil")'")
+        XCTAssertTrue(any("overview title").label.contains("alpha"))
+        any("panes list").swipeRight()
+        XCTAssertTrue(waitUntil { self.any("overview title").label.contains("wheel") }, "the swipe shows wheel")
+        app.buttons["overview close"].tap()
+        expectPages(endingWith: "[popped] tray")
+        sync("last-focused")
 
         // A tile opens the pane too: the grid agent that replied.
         app.panesOpener.tap()
@@ -123,12 +152,34 @@ final class PanesListUITests: XCTestCase {
         XCTAssertTrue(waitUntil { (self.any("pages").value as? String ?? "").hasPrefix("[grid]") }, "the replied agent's page shows")
         sync("open-tile")
 
-        // The list's own header back closes it.
+        // The lit button closes it, on the space it opened on.
         app.panesOpener.tap()
         XCTAssertTrue(any("panes list").waitForExistence(timeout: 5))
-        app.pageBack.tap()
-        XCTAssertTrue(waitUntil { !self.any("panes list").exists }, "the list's back closes it")
+        app.buttons["overview close"].tap()
+        XCTAssertTrue(waitUntil { !self.any("panes list").exists }, "the lit button closes it")
         sync("closed")
+
+        // A swipe moves to the session's next space: its name, its rows and its dot. Closing lands there.
+        app.panesOpener.tap()
+        XCTAssertTrue(any("panes list").waitForExistence(timeout: 5))
+        any("panes list").swipeLeft()
+        XCTAssertTrue(waitUntil { self.any("overview title").label.contains("alpha") }, "the swipe shows alpha, have '\(any("overview title").label)'")
+        XCTAssertTrue((any("overview dots").value as? String ?? "").hasPrefix("2 of 2"), "the second dot, have '\(any("overview dots").value ?? "nil")'")
+        let alphaRows = page("alpha").buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'pane row '"))
+        XCTAssertTrue(waitUntil { alphaRows.count == 1 }, "alpha has one pane row, have \(alphaRows.count)")
+        shot("swiped")
+        app.buttons["overview close"].tap()
+        XCTAssertTrue(waitUntil { self.app.pageTitle.label.contains("alpha") }, "closing lands on alpha, have '\(app.pageTitle.label)'")
+        sync("swiped")
+
+        // And back: swipe right to wheel and tap its grid agent's row.
+        app.panesOpener.tap()
+        XCTAssertTrue(any("panes list").waitForExistence(timeout: 5))
+        any("panes list").swipeRight()
+        XCTAssertTrue(waitUntil { self.any("overview title").label.contains("wheel") }, "the swipe shows wheel again")
+        rows.element(boundBy: 0).tap()
+        XCTAssertTrue(waitUntil { self.app.pageTitle.label.contains("wheel") }, "a row in another space shows it")
+        sync("row-across")
 
         // An agent in another space is one tap from home's agents sheet: back goes home, the eye opens the sheet, and a
         // tile switches the phone to that space and its pane.
@@ -144,18 +195,48 @@ final class PanesListUITests: XCTestCase {
         // The script stopped the working turn: alpha's list has its one agent idle, no spinner.
         app.panesOpener.tap()
         XCTAssertTrue(any("panes list").waitForExistence(timeout: 5))
-        XCTAssertTrue(waitUntil { tiles.count == 1 }, "alpha's list has one tile, have \(tiles.count)")
+        let alphaTiles = page("alpha").descendants(matching: .any).matching(anyTile)
+        XCTAssertTrue(waitUntil { alphaTiles.count == 1 }, "alpha's list has one tile, have \(alphaTiles.count)")
         XCTAssertTrue(waitUntil { !self.app.descendants(matching: .any)["working spinner"].exists }, "no tile spins")
         shot("list-all-idle")
         sync("all-idle")
 
         // The script turned every agent pane into a terminal: the list says so.
         XCTAssertTrue(any("no agents").waitForExistence(timeout: 15), "the empty list says there are no agents")
-        XCTAssertEqual(tiles.count, 0)
-        XCTAssertEqual(rows.count, 1, "the pane still has its row")
+        XCTAssertEqual(alphaTiles.count, 0)
+        XCTAssertEqual(alphaRows.count, 1, "the pane still has its row")
         shot("list-empty")
         sync("empty")
+
+        // The + on a swiped-to space makes the pane there, and the phone lands on it.
+        any("panes list").swipeRight()
+        XCTAssertTrue(waitUntil { self.any("overview title").label.contains("wheel") }, "the swipe shows wheel")
+        app.buttons["new pane"].tap()
+        app.buttons["new pane terminal"].tap()
+        XCTAssertTrue(waitUntil { !self.any("panes list").exists }, "the + closes the overview")
+        XCTAssertTrue(waitUntil { self.app.pageTitle.label.contains("wheel") }, "the new pane shows, have '\(app.pageTitle.label)'")
+        sync("new-across")
+
+        // The script made a third space. With the phone in the second one, the third closes while it is on screen under
+        // the overview: the header and the page both go back to the active space.
+        app.panesOpener.tap()
+        XCTAssertTrue(waitUntil { (self.any("overview dots").value as? String ?? "").hasPrefix("1 of 3") }, "three spaces, have '\(any("overview dots").value ?? "nil")'")
+        any("panes list").swipeLeft()
+        XCTAssertTrue(waitUntil { self.any("overview title").label.contains("alpha") }, "the swipe shows alpha")
+        app.buttons["overview close"].tap()
+        XCTAssertTrue(waitUntil { self.app.pageTitle.label.contains("alpha") }, "closing lands on alpha")
+        app.panesOpener.tap()
+        XCTAssertTrue(any("panes list").waitForExistence(timeout: 5))
+        any("panes list").swipeLeft()
+        XCTAssertTrue(waitUntil { self.any("overview title").label.contains("gamma") }, "the swipe shows gamma")
+        sync("close-gamma")
+        XCTAssertTrue(waitUntil { (self.any("overview dots").value as? String ?? "").hasPrefix("2 of 2") }, "gamma is gone, have '\(any("overview dots").value ?? "nil")'")
+        XCTAssertTrue(any("overview title").label.contains("alpha"), "the header names alpha, have '\(any("overview title").label)'")
+        shot("closed-under")
+        XCTAssertTrue(waitUntil { self.page("alpha").isHittable }, "alpha's page is the one on screen")
     }
+
+    private func page(_ space: String) -> XCUIElement { any("panes page \(space)") }
 
     private func any(_ id: String) -> XCUIElement { app.descendants(matching: .any)[id].firstMatch }
 

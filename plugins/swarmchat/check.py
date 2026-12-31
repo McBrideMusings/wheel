@@ -138,9 +138,8 @@ def main():
     allowed = install.with_command(install.with_command({"permissions": {"allow": ["theirs"]}}))
     case("an install allows the command once and keeps other rules", allowed == {"permissions": {"allow": ["theirs", install.ALLOW]}}, allowed)
 
-    for clone in ("one", "two"):  # two clones of one repository
-        subprocess.run(["git", "init", "-q", top + "/" + clone], check=True)
-        subprocess.run(["git", "-C", top + "/" + clone, "remote", "add", "origin", "ssh://git@host/me/demo.git"], check=True)
+    for folder in ("one", "two"):
+        os.makedirs(top + "/" + folder)
     a = Machine(top + "/a", bins, server)
     b = Machine(top + "/b", bins, server, "other-box")
     case("the two wheelds are two machines", a.name != b.name == "other-box", (a.name, b.name))
@@ -150,26 +149,12 @@ def main():
     case("a new agent posts to #general at once", not said.startswith("exit"), said)
     _, bob = b.agent(top + "/two", "work")
     case("an agent on the other machine reads it", "hello from ann" in b.chat(bob, "read", "general"))
-    session = "session-%s-" % a.name
-    want = lambda m: {"general", "project-demo", "machine-" + m.name, "space-%s-work" % m.name}
-    ann_in, bob_in = set(a.channels(ann)), set(b.channels(bob))
-    case("each is in general, project, machine, session and space", want(a) < ann_in and want(b) < bob_in and len(ann_in) == len(bob_in) == 5,
-         (ann_in, bob_in))
-    case("two machines share the project channel only", ann_in & bob_in == {"general", "project-demo"}, ann_in & bob_in)
-    names = [{c.replace(m.name, "") for c in got if c.startswith("session-")} for m, got in ((a, ann_in), (b, bob_in))]
-    case("their sessions have one name and two channels", names[0] == names[1] and len(names[0]) == 1, names)
-
-    a.w("session", "new", "Evening")
-    a.w("session", "move", space, "Evening")
-    moved = until(lambda: session + "evening" in a.channels(ann), 12)
-    now = a.channels(ann)
-    case("a space moved to another session takes its agent there", moved and sum(c.startswith("session-") for c in now) == 1, now)
-
-    a.chat(ann, "channel", "leave", "#" + session + "evening")
-    a.w("session", "new", "Morning")
-    a.w("session", "move", space, "Morning")
-    moved = until(lambda: session + "morning" in a.channels(ann), 12)
-    case("an agent that left its session's channel still joins the next one", moved, a.channels(ann))
+    ann_in, bob_in = a.channels(ann), b.channels(bob)
+    case("an agent starts in #general only", ann_in == bob_in == ["general"], (ann_in, bob_in))
+    a.chat(ann, "channel", "create", "plans", "--public")
+    b.chat(bob, "channel", "join", "#plans")
+    case("agents make channels of their own", a.channels(ann) == b.channels(bob) == ["general", "plans"],
+         (a.channels(ann), b.channels(bob)))
 
     # ---- hooks
     a.chat(ann, "read", "--limit", "99")
@@ -177,7 +162,7 @@ def main():
     case("the start hook prints the paragraph and the count", start == hook.START + "\nUnread swarmchat messages: 0\n", start)
     quiet = a.as_agent(ann, "hook.py", "prompt")
     case("the prompt hook is silent with nothing unread", quiet == "", quiet)
-    b.chat(bob, "send", "#project-demo", "secret words")
+    b.chat(bob, "send", "#plans", "secret words")
     count = a.as_agent(ann, "hook.py", "prompt")
     case("the prompt hook prints one line, the count", count == "Unread swarmchat messages: 1\n", count)
     alone = subprocess.run([sys.executable, HERE + "/hook.py", "start"], env=ENV, capture_output=True, text=True)
@@ -246,9 +231,13 @@ def main():
     closed = time.monotonic()
     a.chat(ann, "channel", "leave", "#general")
     a.w("space", "rename", space, "Night Work")
-    renamed = until(lambda: "space-%s-night-work" % a.name in a.channels(ann))
+    a.w("session", "new", "Evening")
+    a.w("session", "move", space, "Evening")
+    a.w("plugin", "restart", "swarmchat")
+    a.chat(ann, "whoami")  # the call settles the agent again
+    time.sleep(backend.PASS_EVERY + 2)
     now = a.channels(ann)
-    case("a renamed space renames its channel, and a channel left stays left", renamed and "general" not in now, now)
+    case("#general left stays left, and a rename, a move and a restart change no channel", now == ["plans"], now)
     cat_id = "%s-%s" % (b.name, cat)
     here = cat_id in a.chat(ann, "people")
     gone = until(lambda: cat_id not in a.chat(ann, "people"), backend.GONE_AFTER + 20)
