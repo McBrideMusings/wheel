@@ -30,6 +30,11 @@ struct HomeView: View {
     @State private var newSessionOn: PhoneModel?
     @State private var newSessionName = ""
     @State private var renaming: SpaceRename?
+    /// The space row being dragged, and the place under it.
+    @State private var dragged: HomeDragged?
+    @State private var aimed: HomeAim?
+    /// A space dropped on the new session target, until its session is named.
+    @State private var splitting: (server: PhoneModel, space: String)?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -65,7 +70,13 @@ struct HomeView: View {
                 }
             }
         }
-        .overlay(alignment: .bottom) { if !servers.servers.isEmpty { bottomBar } }
+        .overlay(alignment: .bottom) {
+            if let dragged, let server = servers.servers.first(where: { ObjectIdentifier($0) == dragged.server }) {
+                newSessionTarget(server)
+            } else if !servers.servers.isEmpty {
+                bottomBar
+            }
+        }
         .preferredColorScheme(.dark)
         .onChange(of: shownSummary, initial: true) { _, summary in Log.info("home: shown, \(summary)") }
         .sheet(item: $requestShown) { shown in
@@ -94,6 +105,13 @@ struct HomeView: View {
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("The phone stops connecting to it. Pairing again takes a new code from that server.")
+        }
+        .alert("New session", isPresented: Binding(get: { splitting != nil }, set: { if !$0 { splitting = nil } })) {
+            TextField("Name", text: $newSessionName).accessibilityIdentifier("session name field")
+            Button("Cancel", role: .cancel) {}
+            Button("Create") {
+                if let splitting { splitting.server.moveSpace(splitting.space, toNewSession: newSessionName) }
+            }
         }
         .alert("New session", isPresented: Binding(get: { newSessionOn != nil }, set: { if !$0 { newSessionOn = nil } })) {
             TextField("Name", text: $newSessionName).accessibilityIdentifier("session name field")
@@ -133,6 +151,7 @@ struct HomeView: View {
                             .padding(.bottom, Self.barHeight + Self.barFade)
                     }
                     .scrollDismissesKeyboard(.immediately)
+                    .modifier(DragScroll(dragging: dragged?.server == ObjectIdentifier(server), foot: Self.barHeight))
                     .containerRelativeFrame(.horizontal)
                     .id(ObjectIdentifier(server))
                     .accessibilityIdentifier("machine page \(server.serverName)")
@@ -372,6 +391,8 @@ struct HomeView: View {
             .foregroundStyle(Racks.Tone.textSecondary.color)
             .padding(.leading, Racks.Space.listSide)
             .padding(.top, Racks.Space.gapLarge)
+            .background(Racks.Tone.surfaceSelected.color.opacity(aims(server, session, .session) ? 1 : 0), in: Capsule())
+            .onDrop(of: [.utf8PlainText], delegate: drop(on: server, session) { _ in .session })
             if !folded {
                 VStack(spacing: 0) {
                     if spaces.isEmpty {
@@ -379,6 +400,8 @@ struct HomeView: View {
                             .racksFont(.caption)
                             .foregroundStyle(Racks.Tone.textTertiary.color)
                             .frame(maxWidth: .infinity, minHeight: Racks.Space.homeRow)
+                            .contentShape(Rectangle())
+                            .onDrop(of: [.utf8PlainText], delegate: drop(on: server, session) { _ in .session })
                     }
                     ForEach(Array(spaces.enumerated()), id: \.element.id) { i, space in
                         if i > 0 {
@@ -387,10 +410,21 @@ struct HomeView: View {
                                 .padding(.trailing, Racks.Space.listSide)
                         }
                         row(space, of: server)
+                            .overlay(alignment: .top) { insertionLine.opacity(aims(server, session, .row(.before(space.id))) ? 1 : 0) }
+                            .overlay(alignment: .bottom) { insertionLine.opacity(aims(server, session, .row(.after(space.id))) ? 1 : 0) }
+                            .onDrop(of: [.utf8PlainText], delegate: drop(on: server, session) { point in
+                                .row(point.y < Self.rowHeight / 2 ? .before(space.id) : .after(space.id))
+                            })
                     }
                 }
                 .padding(.vertical, 4)
                 .background(Racks.Tone.surfaceCard.color, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 26, style: .continuous)
+                        .strokeBorder(Racks.Tone.accent.color, lineWidth: 2)
+                        .opacity(aims(server, session, .session) ? 1 : 0)
+                        .allowsHitTesting(false)
+                }
             }
         }
         .accessibilityElement(children: .contain)
@@ -433,13 +467,81 @@ struct HomeView: View {
                     .foregroundStyle(Racks.Tone.textTertiary.color)
             }
             .padding(.horizontal, Racks.Space.listSide)
-            .frame(minHeight: Racks.Space.homeRow + 10)
+            .frame(minHeight: Self.rowHeight)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("space \(space.name)")
         .accessibilityValue([needsYou ? "needs you" : working ? "working" : nil, sounds ? "playing sound" : nil].compactMap { $0 }.joined(separator: ", "))
+        .modifier(SpaceDragSource(id: space.id, began: {
+            let now = HomeDragged(server: ObjectIdentifier(server), space: space.id)
+            // Search lists spaces out of their places, so nothing lands during one.
+            if dragged != now, server.isConnected, !searching {
+                dragged = now
+                Log.info("home drag: \(space.id) on \(server.serverName)")
+            }
+        }, ended: {
+            dragged = nil
+            aimed = nil
+        }))
         .contextMenu { spaceActions(space, of: server).disabled(!server.isConnected) }
+    }
+
+    // MARK: Dragging spaces
+
+    private var insertionLine: some View {
+        Capsule().fill(Racks.Tone.accent.color)
+            .frame(height: 3)
+            .padding(.horizontal, Racks.Space.listSide)
+            .allowsHitTesting(false)
+    }
+
+    private func aims(_ server: PhoneModel, _ session: SessionInfo, _ place: HomeAim.Place) -> Bool {
+        aimed == HomeAim(server: ObjectIdentifier(server), session: session.id, place: place)
+    }
+
+    private func drop(on server: PhoneModel, _ session: SessionInfo, place: @escaping (CGPoint) -> HomeAim.Place) -> HomeDropTarget {
+        HomeDropTarget(accepts: { dragged?.server == ObjectIdentifier(server) },
+                       aim: { HomeAim(server: ObjectIdentifier(server), session: session.id, place: place($0)) },
+                       aimed: $aimed,
+                       land: { land($0, on: server) })
+    }
+
+    private func land(_ aim: HomeAim, on server: PhoneModel) {
+        guard let space = dragged?.space else { return }
+        dragged = nil
+        if aim.place == .newSession {
+            newSessionName = ""
+            splitting = (server, space)
+            return
+        }
+        guard let session = server.sessions.first(where: { $0.id == aim.session }) else { return }
+        let spot: HomeDrop = if case let .row(spot) = aim.place { spot } else { .end }
+        guard let index = spot.index(moving: space, into: session.spaces) else { return }
+        server.moveSpace(space, toSession: session.id, index: index)
+    }
+
+    /// While a space is dragged it takes the bottom bar's place, in reach however far the list runs.
+    private func newSessionTarget(_ server: PhoneModel) -> some View {
+        let id = ObjectIdentifier(server)
+        let here = HomeAim(server: id, session: "", place: .newSession)
+        let on = aimed == here
+        return Image(systemName: "plus.rectangle.on.rectangle").font(.system(size: 22, weight: .medium))
+            .foregroundStyle(Racks.Tone.textPrimary.color)
+            .frame(maxWidth: .infinity)
+            .frame(height: Self.barButton)
+            .background((on ? Racks.Tone.accent : Racks.Tone.surfaceBar).color, in: Capsule())
+            .overlay { Capsule().strokeBorder(Racks.Tone.lineHairline.color, style: StrokeStyle(lineWidth: 1.5, dash: [6, 4])) }
+            .contentShape(Capsule())
+            .onDrop(of: [.utf8PlainText], delegate: HomeDropTarget(accepts: { dragged?.server == id }, aim: { _ in here },
+                                                                  aimed: $aimed, land: { land($0, on: server) }))
+            .padding(.horizontal, Racks.Space.listSide + 4)
+            .padding(.bottom, 8)
+            .frame(height: Self.barHeight, alignment: .bottom)
+            .background { barFade }
+            .accessibilityElement()
+            .accessibilityLabel("New session")
+            .accessibilityIdentifier("drop new session")
     }
 
     private func spaceActions(_ space: SpaceInfo, of server: PhoneModel) -> some View {
@@ -518,6 +620,7 @@ struct HomeView: View {
         .accessibilityIdentifier(id)
     }
 
+    private static let rowHeight = Racks.Space.homeRow + 10
     private static let barButton: CGFloat = 56
     private static let barHeight: CGFloat = 72
     private static let barFade: CGFloat = 72

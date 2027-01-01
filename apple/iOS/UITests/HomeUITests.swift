@@ -153,6 +153,72 @@ final class HomeUITests: XCTestCase {
         shot("scroll-after")
     }
 
+    /// Space rows dragged with a real press and move: reordered, moved to another session by a row and by its header,
+    /// dropped on the new session target, and a held press still opening the menu. Script: `ios-home-drag.sh`.
+    func testHomeDrag() throws {
+        let pair = try XCTUnwrap(env["WHEEL_PAIR_JSON"], "WHEEL_PAIR_JSON")
+        app = .paired(pair)
+        app.launch()
+        allowNotifications()
+
+        let wheel = app.buttons["space wheel"], alpha = app.buttons["space alpha"], beta = app.buttons["space beta"]
+        XCTAssertTrue(wheel.waitForExistence(timeout: 40), "home lists wheel once paired")
+        XCTAssertTrue(waitUntil { beta.exists && self.app.buttons["space chess"].exists }, "every space is listed")
+
+        // Held still, the press opens the menu and nothing drags.
+        wheel.press(forDuration: 1.2)
+        XCTAssertTrue(app.buttons["Rename Space"].waitForExistence(timeout: 5), "a held press opens the space's menu")
+        XCTAssertFalse(any("drop new session").exists, "a held press is not a drag")
+        shot("drag-menu")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.08)).tap()
+        XCTAssertTrue(app.buttons["Rename Space"].waitForNonExistence(timeout: 5), "the menu closed")
+
+        // Within a session: beta above wheel.
+        drag(beta, to: wheel.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.15)))
+        XCTAssertTrue(waitUntil { beta.frame.minY < wheel.frame.minY && wheel.frame.minY < alpha.frame.minY }, "beta, wheel, alpha")
+        shot("drag-reordered")
+        sync("reordered")
+
+        // Onto the lower half of another session's row: after it.
+        let other = app.buttons["space app"]
+        drag(alpha, to: other.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.85)))
+        XCTAssertTrue(waitUntil { alpha.frame.minY > other.frame.minY }, "alpha follows app")
+        sync("moved")
+
+        // Onto a session's header: to its end.
+        drag(app.buttons["space chess"], to: app.staticTexts["Mobile"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)))
+        sync("headed")
+
+        // Onto the new session target, which takes the bottom bar's place while a row is dragged.
+        drag(wheel, to: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.93)))
+        let name = app.alerts.textFields.firstMatch
+        XCTAssertTrue(name.waitForExistence(timeout: 5), "dropping on the target asks for the session's name")
+        name.tap()
+        name.typeText("Split")
+        app.alerts.buttons["Create"].tap()
+        XCTAssertTrue(app.staticTexts["Split"].waitForExistence(timeout: 10), "home lists the new session")
+        XCTAssertTrue(app.buttons["home agents"].waitForExistence(timeout: 5), "the bottom bar is back")
+        XCTAssertFalse(any("drop new session").exists, "the target left with the drag")
+        shot("drag-new-session")
+        sync("split")
+
+        // A list longer than the screen scrolls while a row is held near its foot.
+        XCTAssertTrue(app.buttons["space more14"].waitForExistence(timeout: 20), "home lists the added spaces")
+        let first = app.buttons["space app"]
+        let before = first.frame.minY
+        app.buttons["space beta"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            .press(forDuration: 0.55, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.83)),
+                   withVelocity: .slow, thenHoldForDuration: 3)
+        shot("drag-scrolled")
+        XCTAssertLessThan(first.frame.minY, before - 100, "a row held near the foot scrolls the list")
+        sync("scrolled")
+    }
+
+    private func drag(_ row: XCUIElement, to target: XCUICoordinate) {
+        row.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            .press(forDuration: 0.55, thenDragTo: target, withVelocity: .slow, thenHoldForDuration: 0.6)
+    }
+
     /// Two machines: the chip of the one with a waiting agent carries the orange dot, and the eye a green one for a
     /// finished turn nobody saw. Script: `ios-home-dots.sh`.
     func testHomeDots() throws {
