@@ -202,13 +202,18 @@ final class HomeUITests: XCTestCase {
         shot("drag-new-session")
         sync("split")
 
-        // A list longer than the screen scrolls while a row is held near its foot.
+        // A row released near the foot of a long list, before it scrolls far, lands on the row under it.
         XCTAssertTrue(app.buttons["space more14"].waitForExistence(timeout: 20), "home lists the added spaces")
+        let foot = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.83))
+        app.buttons["space beta"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            .press(forDuration: 0.55, thenDragTo: foot, withVelocity: .slow, thenHoldForDuration: 0.1)
+        sync("footed")
+
+        // Held there, the list scrolls.
         let first = app.buttons["space app"]
         let before = first.frame.minY
-        app.buttons["space beta"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-            .press(forDuration: 0.55, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.83)),
-                   withVelocity: .slow, thenHoldForDuration: 3)
+        first.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            .press(forDuration: 0.55, thenDragTo: foot, withVelocity: .slow, thenHoldForDuration: 3)
         shot("drag-scrolled")
         XCTAssertLessThan(first.frame.minY, before - 100, "a row held near the foot scrolls the list")
         sync("scrolled")

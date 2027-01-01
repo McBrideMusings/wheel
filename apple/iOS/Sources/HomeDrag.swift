@@ -26,11 +26,12 @@ struct HomeAim: Equatable {
 /// a view its drag ended, so an older one leaves the row where it is and moves spaces through the menu.
 struct SpaceDragSource: ViewModifier {
     let id: String
+    let enabled: Bool
     let began: () -> Void
     let ended: () -> Void
 
     func body(content: Content) -> some View {
-        if #available(iOS 27, *) {
+        if #available(iOS 27, *), enabled {
             content.draggable(id).onDragSessionUpdated { session in
                 switch session.phase {
                 case .initial, .active: began()
@@ -72,20 +73,84 @@ struct HomeDropTarget: DropDelegate {
     }
 }
 
+/// Where the dragged row is on screen, and the drop target that says so.
+struct DragPointer: Equatable {
+    let target: UUID
+    let y: CGFloat
+}
+
+/// A drop target that also tells its page where the dragged row is, so the page can scroll near its edges without a
+/// target of its own lying over the rows.
+struct HomeDropSite<Delegate: DropDelegate>: ViewModifier {
+    @Binding var pointer: DragPointer?
+    let delegate: Delegate
+    @State private var id = UUID()
+    @State private var top: CGFloat = 0
+
+    func body(content: Content) -> some View {
+        content
+            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { top = $0 }
+            .onDrop(of: [.utf8PlainText], delegate: Reporting(base: delegate, id: id, top: top, pointer: $pointer))
+    }
+
+    private struct Reporting: DropDelegate {
+        let base: Delegate
+        let id: UUID
+        let top: CGFloat
+        @Binding var pointer: DragPointer?
+
+        func validateDrop(info: DropInfo) -> Bool { base.validateDrop(info: info) }
+
+        func dropUpdated(info: DropInfo) -> DropProposal? {
+            let now = DragPointer(target: id, y: top + info.location.y)
+            if pointer != now { pointer = now }
+            return base.dropUpdated(info: info)
+        }
+
+        func dropExited(info: DropInfo) {
+            if pointer?.target == id { pointer = nil }
+            base.dropExited(info: info)
+        }
+
+        func performDrop(info: DropInfo) -> Bool {
+            pointer = nil
+            return base.performDrop(info: info)
+        }
+    }
+}
+
+/// The page under the rows and headers: it takes the drag between them, and drops nothing.
+struct PageGap: DropDelegate {
+    func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .move) }
+    func performDrop(info: DropInfo) -> Bool { false }
+}
+
 /// Scrolls a page while a dragged row rests near its top or foot, which SwiftUI's `ScrollView` does not do by itself.
 /// `foot` is the height at the bottom that something else covers.
 struct DragScroll: ViewModifier {
     let dragging: Bool
     let foot: CGFloat
+    @Binding var pointer: DragPointer?
     @State private var position = ScrollPosition()
     @State private var offset: CGFloat = 0
     @State private var limit: CGFloat = 0
+    @State private var frame = CGRect.zero
+
+    private static let zone: CGFloat = 64
+
     /// -1 while the row rests at the top, 1 at the foot.
-    @State private var direction: CGFloat = 0
+    private var direction: CGFloat {
+        guard dragging, let y = pointer?.y else { return 0 }
+        if y >= frame.minY, y < frame.minY + Self.zone { return -1 }
+        let end = frame.maxY - foot
+        return y > end - Self.zone && y <= end ? 1 : 0
+    }
 
     func body(content: Content) -> some View {
         content
             .scrollPosition($position)
+            .modifier(HomeDropSite(pointer: $pointer, delegate: PageGap()))
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame = $0 }
             .onScrollGeometryChange(for: [CGFloat].self) { geometry in
                 let top = -geometry.contentInsets.top
                 return [geometry.contentOffset.y - top,
@@ -94,8 +159,6 @@ struct DragScroll: ViewModifier {
                 offset = now[0]
                 limit = max(0, now[1])
             }
-            .overlay(alignment: .top) { zone(-1) }
-            .overlay(alignment: .bottom) { zone(1).padding(.bottom, foot) }
             .task(id: direction) {
                 var at = offset
                 while direction != 0, !Task.isCancelled {
@@ -104,27 +167,5 @@ struct DragScroll: ViewModifier {
                     try? await Task.sleep(for: .milliseconds(16))
                 }
             }
-            .onChange(of: dragging) { if !dragging { direction = 0 } }
-    }
-
-    /// Present only during a drag, so it takes no touch otherwise.
-    @ViewBuilder private func zone(_ way: CGFloat) -> some View {
-        if dragging {
-            Color.clear.frame(height: 64).contentShape(Rectangle())
-                .onDrop(of: [.utf8PlainText], delegate: EdgeDrop(way: way, direction: $direction))
-        }
-    }
-}
-
-private struct EdgeDrop: DropDelegate {
-    let way: CGFloat
-    @Binding var direction: CGFloat
-
-    func dropEntered(info: DropInfo) { direction = way }
-    func dropExited(info: DropInfo) { direction = 0 }
-    func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .move) }
-    func performDrop(info: DropInfo) -> Bool {
-        direction = 0
-        return false
     }
 }

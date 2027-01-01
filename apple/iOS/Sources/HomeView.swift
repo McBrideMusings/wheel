@@ -33,6 +33,7 @@ struct HomeView: View {
     /// The space row being dragged, and the place under it.
     @State private var dragged: HomeDragged?
     @State private var aimed: HomeAim?
+    @State private var pointer: DragPointer?
     /// A space dropped on the new session target, until its session is named.
     @State private var splitting: (server: PhoneModel, space: String)?
 
@@ -124,6 +125,12 @@ struct HomeView: View {
             }
         }
         .modifier(SpaceDialogs(renaming: $renaming))
+        // A layout that changes under a drag can take the lifted row away, and with it the word that the drag ended.
+        .onChange(of: servers.servers.map { $0.sessions.map(\.spaces) }) { _, _ in
+            dragged = nil
+            aimed = nil
+            pointer = nil
+        }
         // Home runs space and session ops on any server; a refusal lands on that server's model.
         .alert("Could not change the space", isPresented: Binding(get: { refused != nil }, set: { if !$0 { refused?.spaceError = nil } })) {
             Button("OK", role: .cancel) {}
@@ -151,7 +158,7 @@ struct HomeView: View {
                             .padding(.bottom, Self.barHeight + Self.barFade)
                     }
                     .scrollDismissesKeyboard(.immediately)
-                    .modifier(DragScroll(dragging: dragged?.server == ObjectIdentifier(server), foot: Self.barHeight))
+                    .modifier(DragScroll(dragging: dragged?.server == ObjectIdentifier(server), foot: Self.barHeight, pointer: $pointer))
                     .containerRelativeFrame(.horizontal)
                     .id(ObjectIdentifier(server))
                     .accessibilityIdentifier("machine page \(server.serverName)")
@@ -390,9 +397,9 @@ struct HomeView: View {
             .buttonStyle(.plain)
             .foregroundStyle(Racks.Tone.textSecondary.color)
             .padding(.leading, Racks.Space.listSide)
-            .padding(.top, Racks.Space.gapLarge)
             .background(Racks.Tone.surfaceSelected.color.opacity(aims(server, session, .session) ? 1 : 0), in: Capsule())
-            .onDrop(of: [.utf8PlainText], delegate: drop(on: server, session) { _ in .session })
+            .modifier(HomeDropSite(pointer: $pointer, delegate: drop(on: server, session) { _ in .session }))
+            .padding(.top, Racks.Space.gapLarge)
             if !folded {
                 VStack(spacing: 0) {
                     if spaces.isEmpty {
@@ -401,7 +408,7 @@ struct HomeView: View {
                             .foregroundStyle(Racks.Tone.textTertiary.color)
                             .frame(maxWidth: .infinity, minHeight: Racks.Space.homeRow)
                             .contentShape(Rectangle())
-                            .onDrop(of: [.utf8PlainText], delegate: drop(on: server, session) { _ in .session })
+                            .modifier(HomeDropSite(pointer: $pointer, delegate: drop(on: server, session) { _ in .session }))
                     }
                     ForEach(Array(spaces.enumerated()), id: \.element.id) { i, space in
                         if i > 0 {
@@ -412,9 +419,10 @@ struct HomeView: View {
                         row(space, of: server)
                             .overlay(alignment: .top) { insertionLine.opacity(aims(server, session, .row(.before(space.id))) ? 1 : 0) }
                             .overlay(alignment: .bottom) { insertionLine.opacity(aims(server, session, .row(.after(space.id))) ? 1 : 0) }
-                            .onDrop(of: [.utf8PlainText], delegate: drop(on: server, session) { point in
+                            .modifier(HomeDropSite(pointer: $pointer, delegate: drop(on: server, session) { point in
                                 .row(point.y < Self.rowHeight / 2 ? .before(space.id) : .after(space.id))
-                            })
+                            }))
+                            .accessibilityActions { moveActions(space, in: session, of: server) }
                     }
                 }
                 .padding(.vertical, 4)
@@ -473,21 +481,37 @@ struct HomeView: View {
         .buttonStyle(.plain)
         .accessibilityIdentifier("space \(space.name)")
         .accessibilityValue([needsYou ? "needs you" : working ? "working" : nil, sounds ? "playing sound" : nil].compactMap { $0 }.joined(separator: ", "))
-        .modifier(SpaceDragSource(id: space.id, began: {
+        .modifier(SpaceDragSource(id: space.id, enabled: server.isConnected && !searching, began: {
             let now = HomeDragged(server: ObjectIdentifier(server), space: space.id)
-            // Search lists spaces out of their places, so nothing lands during one.
-            if dragged != now, server.isConnected, !searching {
+            if dragged != now {
                 dragged = now
                 Log.info("home drag: \(space.id) on \(server.serverName)")
             }
         }, ended: {
             dragged = nil
             aimed = nil
+            pointer = nil
         }))
         .contextMenu { spaceActions(space, of: server).disabled(!server.isConnected) }
     }
 
     // MARK: Dragging spaces
+
+    /// The drag's moves for VoiceOver, which cannot drag a row.
+    @ViewBuilder private func moveActions(_ space: SpaceInfo, in session: SessionInfo, of server: PhoneModel) -> some View {
+        if server.isConnected, !searching, let at = session.spaces.firstIndex(of: space.id) {
+            if at > 0 {
+                Button("Move Up") { server.moveSpace(space.id, toSession: session.id, index: at - 1) }
+            }
+            if at < session.spaces.count - 1 {
+                Button("Move Down") { server.moveSpace(space.id, toSession: session.id, index: at + 1) }
+            }
+            Button("Move to New Session") {
+                newSessionName = ""
+                splitting = (server, space.id)
+            }
+        }
+    }
 
     private var insertionLine: some View {
         Capsule().fill(Racks.Tone.accent.color)
@@ -533,8 +557,8 @@ struct HomeView: View {
             .background((on ? Racks.Tone.accent : Racks.Tone.surfaceBar).color, in: Capsule())
             .overlay { Capsule().strokeBorder(Racks.Tone.lineHairline.color, style: StrokeStyle(lineWidth: 1.5, dash: [6, 4])) }
             .contentShape(Capsule())
-            .onDrop(of: [.utf8PlainText], delegate: HomeDropTarget(accepts: { dragged?.server == id }, aim: { _ in here },
-                                                                  aimed: $aimed, land: { land($0, on: server) }))
+            .modifier(HomeDropSite(pointer: $pointer, delegate: HomeDropTarget(accepts: { dragged?.server == id }, aim: { _ in here },
+                                                                            aimed: $aimed, land: { land($0, on: server) })))
             .padding(.horizontal, Racks.Space.listSide + 4)
             .padding(.bottom, 8)
             .frame(height: Self.barHeight, alignment: .bottom)

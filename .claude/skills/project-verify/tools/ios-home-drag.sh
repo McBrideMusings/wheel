@@ -48,8 +48,11 @@ if step split; then
   for i in $(seq 1 14); do mkdir -p "$SCR/more$i"; w space new --dir "$SCR/more$i" --session Mobile >/dev/null; done
   ack split
 fi
+if step footed; then
+  check "a row released near the foot of a long list lands among Mobile's spaces" bash -c '[[ "$1" == *"Mobile="*"beta"* ]]' _ "$(layout)"
+  ack footed
+fi
 if step scrolled; then
-  echo "layout after the held drag: $(layout)"
   ack scrolled
 fi
 
