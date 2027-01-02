@@ -82,16 +82,15 @@ if step artifact; then
   w pane kind "$P" empty >/dev/null
   ack artifact
 fi
-if step browser; then
-  eq "a cancelled address leaves the pane empty" "$(kind_of)" empty
-  ack browser
-fi
-if step address; then
-  expect_kind "Browser with an address opens a browser pane" browser
-  check "on the typed page" sh -c "'$WHEEL' --url 'ws://127.0.0.1:$PORT/ws' --token-file '$INST/token' space ls | grep -q 'https://example.com'"
-  w pane kind "$P" empty >/dev/null
-  ack address
-fi
+for at in browser menu-browser; do
+  if step "$at"; then
+    expect_kind "$at: Browser opens a browser pane at once" browser
+    sleep 2
+    xcrun simctl io "$UDID" screenshot "$SHOTS/picker-$at.png" >/dev/null 2>&1
+    w pane kind "$P" empty >/dev/null
+    ack "$at"
+  fi
+done
 if step agent; then
   expect_kind "a tap on Claude starts the agent" agent
   w pane kind "$P" empty >/dev/null
