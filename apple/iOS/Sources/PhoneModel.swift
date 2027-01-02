@@ -95,6 +95,8 @@ final class PhoneModel {
     private var showWhenMade: [UInt64: ShowWhenMade] = [:]
     /// Home's closure per request, and the made one's until the layout holding it is on screen.
     private var openWhenMade: [UInt64: () -> Void] = [:]
+    /// The space each dropped-on-new-session request moves into the session it makes.
+    private var moveWhenMade: [UInt64: String] = [:]
     private var openOnceShown: (id: String, open: () -> Void)?
     /// What each `pane_split` request puts in its new pane once it is made, by request id.
     private var startWhenMade: [UInt64: (String) -> Void] = [:]
@@ -574,6 +576,7 @@ final class PhoneModel {
         pendingSession = nil
         pendingPane = nil
         openWhenMade = [:]
+        moveWhenMade = [:]
         openOnceShown = nil
         reportedView = nil
         for terminal in Array(terminals.values) + embeds { closeStream(terminal) }
@@ -1098,6 +1101,7 @@ final class PhoneModel {
             }
             if menuReqs.remove(req) != nil || spaceReqs.remove(req) != nil { Log.info("created \(id)") }
             startWhenMade.removeValue(forKey: req)?(id)
+            if let space = moveWhenMade.removeValue(forKey: req) { moveSpace(space, toSession: id) }
             switch showWhenMade.removeValue(forKey: req) {
             case .space?: select(space: id)
             case .session?: selectSession(id)
@@ -1145,7 +1149,7 @@ final class PhoneModel {
                 settingRefusals[field] = message
                 Log.info("setting \(field.key) refused: \(message)")
             }
-            if let req { startWhenMade[req] = nil; showWhenMade[req] = nil; openWhenMade[req] = nil }
+            if let req { startWhenMade[req] = nil; showWhenMade[req] = nil; openWhenMade[req] = nil; moveWhenMade[req] = nil }
             if let req, let asked = historyReqs.removeValue(forKey: req) {
                 // A refusal (a harness wheeld cannot read without loading) leaves Resume usable.
                 Log.info("pane \(asked.pane) earlier \(asked.id) refused: \(message)")
@@ -1973,7 +1977,14 @@ final class PhoneModel {
         spaceOp { .spaceRename(req: $0, space: space, name: name.trimmingCharacters(in: .whitespaces)) }
     }
     func closeSpace(_ space: String) { spaceOp { .spaceClose(req: $0, id: space) } }
-    func moveSpace(_ space: String, toSession session: String) { spaceOp { .sessionMove(req: $0, space: space, session: session) } }
+    func moveSpace(_ space: String, toSession session: String, index: Int? = nil) {
+        spaceOp { .sessionMove(req: $0, space: space, session: session, index: index) }
+    }
+    /// An empty session named `name`, and `space` moved into it once wheeld names it.
+    func moveSpace(_ space: String, toNewSession name: String) {
+        let req = spaceOp { .sessionNew(req: $0, name: name.trimmingCharacters(in: .whitespaces)) }
+        if let req { moveWhenMade[req] = space }
+    }
     /// A new pane beside the space's shown pane, shown once it is made.
     func newPane(in space: String) {
         guard let pane = spaces.first(where: { $0.id == space })?.focus else { return }
