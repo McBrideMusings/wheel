@@ -27,15 +27,13 @@ struct HomeView: View {
     @State private var machineOpen: PhoneModel?
     @State private var addServerOpen = false
     @State private var forgetting: PhoneModel?
-    @State private var newSessionOn: PhoneModel?
+    @State private var naming: NewSession?
     @State private var newSessionName = ""
     @State private var renaming: SpaceRename?
     /// The space row being dragged, and the place under it.
     @State private var dragged: HomeDragged?
     @State private var aimed: HomeAim?
     @State private var pointer: DragPointer?
-    /// A space dropped on the new session target, until its session is named.
-    @State private var splitting: (server: PhoneModel, space: String)?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -107,30 +105,22 @@ struct HomeView: View {
         } message: {
             Text("The phone stops connecting to it. Pairing again takes a new code from that server.")
         }
-        .alert("New session", isPresented: Binding(get: { splitting != nil }, set: { if !$0 { splitting = nil } })) {
+        .alert("New session", isPresented: Binding(get: { naming != nil }, set: { if !$0 { naming = nil } })) {
             TextField("Name", text: $newSessionName).accessibilityIdentifier("session name field")
             Button("Cancel", role: .cancel) {}
             Button("Create") {
-                if let splitting { splitting.server.moveSpace(splitting.space, toNewSession: newSessionName) }
-            }
-        }
-        .alert("New session", isPresented: Binding(get: { newSessionOn != nil }, set: { if !$0 { newSessionOn = nil } })) {
-            TextField("Name", text: $newSessionName).accessibilityIdentifier("session name field")
-            Button("Cancel", role: .cancel) {}
-            Button("Create") {
-                if let server = newSessionOn {
-                    servers.show(server)
-                    server.newSession(named: newSessionName, open: servers.opening("new session", of: server))
+                guard let naming else { return }
+                if let space = naming.space {
+                    naming.server.moveSpace(space, toNewSession: newSessionName)
+                } else {
+                    servers.show(naming.server)
+                    naming.server.newSession(named: newSessionName, open: servers.opening("new session", of: naming.server))
                 }
             }
         }
         .modifier(SpaceDialogs(renaming: $renaming))
-        // A layout that changes under a drag can take the lifted row away, and with it the word that the drag ended.
-        .onChange(of: servers.servers.map { $0.sessions.map(\.spaces) }) { _, _ in
-            dragged = nil
-            aimed = nil
-            pointer = nil
-        }
+        // A layout or connection that changes under a drag can rebuild the lifted row, and lose the word that the drag ended.
+        .onChange(of: servers.servers.map { $0.isConnected ? $0.sessions.map(\.spaces) : nil }) { _, _ in endDrag() }
         // Home runs space and session ops on any server; a refusal lands on that server's model.
         .alert("Could not change the space", isPresented: Binding(get: { refused != nil }, set: { if !$0 { refused?.spaceError = nil } })) {
             Button("OK", role: .cancel) {}
@@ -335,8 +325,7 @@ struct HomeView: View {
     private func hostMenu(_ server: PhoneModel) -> some View {
         Menu {
             Button("New Session", systemImage: "plus") {
-                newSessionName = ""
-                newSessionOn = server
+                askSessionName(for: server)
             }
             .disabled(!server.isConnected)
             Button("Settings", systemImage: "gearshape") { machineOpen = server }
@@ -487,15 +476,22 @@ struct HomeView: View {
                 dragged = now
                 Log.info("home drag: \(space.id) on \(server.serverName)")
             }
-        }, ended: {
-            dragged = nil
-            aimed = nil
-            pointer = nil
-        }))
+        }, ended: endDrag))
         .contextMenu { spaceActions(space, of: server).disabled(!server.isConnected) }
     }
 
+    private func askSessionName(for server: PhoneModel, holding space: String? = nil) {
+        newSessionName = ""
+        naming = NewSession(server: server, space: space)
+    }
+
     // MARK: Dragging spaces
+
+    private func endDrag() {
+        dragged = nil
+        aimed = nil
+        pointer = nil
+    }
 
     /// The drag's moves for VoiceOver, which cannot drag a row.
     @ViewBuilder private func moveActions(_ space: SpaceInfo, in session: SessionInfo, of server: PhoneModel) -> some View {
@@ -507,8 +503,7 @@ struct HomeView: View {
                 Button("Move Down") { server.moveSpace(space.id, toSession: session.id, index: at + 1) }
             }
             Button("Move to New Session") {
-                newSessionName = ""
-                splitting = (server, space.id)
+                askSessionName(for: server, holding: space.id)
             }
         }
     }
@@ -535,8 +530,7 @@ struct HomeView: View {
         guard let space = dragged?.space else { return }
         dragged = nil
         if aim.place == .newSession {
-            newSessionName = ""
-            splitting = (server, space)
+            askSessionName(for: server, holding: space)
             return
         }
         guard let session = server.sessions.first(where: { $0.id == aim.session }) else { return }
@@ -559,10 +553,7 @@ struct HomeView: View {
             .contentShape(Capsule())
             .modifier(HomeDropSite(pointer: $pointer, delegate: HomeDropTarget(accepts: { dragged?.server == id }, aim: { _ in here },
                                                                             aimed: $aimed, land: { land($0, on: server) })))
-            .padding(.horizontal, Racks.Space.listSide + 4)
-            .padding(.bottom, 8)
-            .frame(height: Self.barHeight, alignment: .bottom)
-            .background { barFade }
+            .modifier(bar)
             .accessibilityElement()
             .accessibilityLabel("New session")
             .accessibilityIdentifier("drop new session")
@@ -610,10 +601,12 @@ struct HomeView: View {
             }
             .accessibilityValue([waiting ? "needs you" : nil, finished ? "done" : nil].compactMap { $0 }.joined(separator: ", "))
         }
-        .padding(.horizontal, Racks.Space.listSide + 4)
-        .padding(.bottom, 8)
-        .frame(height: Self.barHeight, alignment: .bottom)
-        .background { barFade }
+        .modifier(bar)
+    }
+
+    /// Where the bottom bar's controls sit, over its fade.
+    private var bar: some ViewModifier {
+        BottomBar(height: Self.barHeight, fade: barFade)
     }
 
     /// The list fades into the page background above the buttons, which sit on that background.
@@ -787,4 +780,23 @@ private struct RequestShown: Identifiable {
     let model: PhoneModel
     let perm: PermInfo
     var id: String { perm.id }
+}
+
+/// The session being named, and the dragged space it will hold.
+private struct NewSession {
+    let server: PhoneModel
+    let space: String?
+}
+
+private struct BottomBar<Fade: View>: ViewModifier {
+    let height: CGFloat
+    let fade: Fade
+
+    func body(content: Content) -> some View {
+        content
+            .padding(.horizontal, Racks.Space.listSide + 4)
+            .padding(.bottom, 8)
+            .frame(height: height, alignment: .bottom)
+            .background { fade }
+    }
 }
