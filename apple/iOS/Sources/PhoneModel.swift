@@ -2854,7 +2854,7 @@ final class PhoneModel {
         pickerLater?.cancel()
     }
 
-    /// Turns empty pane `pane` into the picked item. Browser asks for its address first, so the view does that.
+    /// Turns empty pane `pane` into the picked item.
     func open(_ item: PickerItem, in pane: String) {
         switch item.kind {
         case .settings: setKind(pane, .settings)

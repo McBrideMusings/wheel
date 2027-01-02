@@ -10,7 +10,6 @@ struct PanePickerView: View {
     /// This pane is the one on screen, so its field takes the keyboard.
     let shown: Bool
     @State private var picker = PanePicker()
-    @State private var askingForAddress = false
     @State private var choosingFolder = false
     @FocusState private var focused: Bool
 
@@ -61,10 +60,6 @@ struct PanePickerView: View {
             #if DEBUG
             await drive()
             #endif
-        }
-        .addressAlert(isPresented: $askingForAddress) {
-            picker.query = ""
-            model.openBrowser(pane, $0)
         }
         .sheet(isPresented: $choosingFolder) { FolderSheet(model: model, current: model.dir(ofPane: pane)) { model.setDir(ofPane: pane, to: $0) } }
     }
@@ -316,14 +311,9 @@ struct PanePickerView: View {
 
     private func open(_ item: PickerItem) {
         Log.info("picker \(pane): open \(item.id)")
-        // The browser button only asks for an address; every other row opens now, which ends the search: this view
-        // keeps its state through a browser pane that is emptied again.
-        if item.kind == .browser {
-            askingForAddress = true
-        } else {
-            picker.query = ""
-            model.open(item, in: pane)
-        }
+        // Opening ends the search: this view keeps its state through a pane that is emptied again.
+        picker.query = ""
+        model.open(item, in: pane)
     }
 
     #if DEBUG
@@ -360,34 +350,6 @@ private struct PickerRect: ViewModifier {
         content.onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { rect in
             guard log else { return }
             Log.info("picker \(pane) \(part) at \(Int(rect.minX.rounded())),\(Int(rect.minY.rounded())) \(Int(rect.width.rounded()))x\(Int(rect.height.rounded()))")
-        }
-    }
-}
-
-extension View {
-    /// The "Open a page" alert a browser pane is made through; `open` gets the typed address.
-    func addressAlert(isPresented: Binding<Bool>, open: @escaping (String) -> Void) -> some View {
-        modifier(AddressAlert(isPresented: isPresented, open: open))
-    }
-}
-
-private struct AddressAlert: ViewModifier {
-    @Binding var isPresented: Bool
-    let open: (String) -> Void
-    @State private var address = ""
-
-    func body(content: Content) -> some View {
-        content.alert("Open a page", isPresented: $isPresented) {
-            TextField("Address", text: $address)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .keyboardType(.URL)
-            Button("Open") {
-                let url = address.trimmingCharacters(in: .whitespaces)
-                address = ""
-                open(url)
-            }
-            Button("Cancel", role: .cancel) { address = "" }
         }
     }
 }

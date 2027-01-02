@@ -6,7 +6,6 @@ import WheelUI
 @MainActor @Observable
 final class PaneAsk {
     var confirmingKind: (() -> Void)?
-    var askingForAddress = false
     var showingInfo = false
     var choosingFolder = false
     /// The folder picked in the sheet, acted on once the sheet has gone.
@@ -117,7 +116,7 @@ struct PaneItems: View {
                             PaneTile.agent(agent.name).label(agent.name.capitalized)
                         }
                     }
-                    Button { ask.run { ask.askingForAddress = true } } label: { PaneTile.browser.label("Browser…") }
+                    Button { changeKind { model.setKind(pane, .browser) } } label: { PaneTile.browser.label("Browser") }
                 } label: {
                     // A menu draws a submenu's arrow itself; the browser's panel holds these as plain rows.
                     if ask.afterClosing == nil {
@@ -151,7 +150,7 @@ struct PaneItems: View {
     private var endsAnAgent: Bool { kind.endsAnAgent && !mirrored }
 }
 
-/// The confirmations, sheet and alert a pane's items open.
+/// The confirmation and sheets a pane's items open.
 struct PaneDialogs: ViewModifier {
     let model: PhoneModel
     let pane: String
@@ -172,9 +171,6 @@ struct PaneDialogs: ViewModifier {
                 FolderSheet(model: model, current: model.dir(ofPane: pane)) { ask.folder = $0 }
             }
             .paneInfoSheet(isPresented: $ask.showingInfo, model: model, pane: pane)
-            .addressAlert(isPresented: $ask.askingForAddress) { url in
-                if kind.endsAnAgent && model.mirror(pane) == nil { ask.confirmingKind = { model.openBrowser(pane, url) } } else { model.openBrowser(pane, url) }
-            }
     }
 
     /// What changing this pane ends.

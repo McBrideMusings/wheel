@@ -83,19 +83,19 @@ final class PanePickerUITests: XCTestCase {
         field.typeText("\n")
         sync("artifact")
 
-        // Emptied again: the Browser button asks for an address as the menu does.
+        // Emptied again: the Browser button opens a browser pane at once.
         let browser = app.buttons["picker button browser"]
         XCTAssertTrue(browser.waitForExistence(timeout: 20))
         browser.tap()
-        XCTAssertTrue(app.alerts["Open a page"].waitForExistence(timeout: 5))
-        app.alerts["Open a page"].buttons["Cancel"].tap()
         sync("browser")
 
-        browser.tap()
-        XCTAssertTrue(app.alerts["Open a page"].waitForExistence(timeout: 5))
-        app.alerts["Open a page"].textFields.firstMatch.typeText("example.com")
-        app.alerts["Open a page"].buttons["Open"].tap()
-        sync("address")
+        // Emptied again: the pane menu's Change kind does the same.
+        XCTAssertTrue(field.waitForExistence(timeout: 20))
+        app.buttons["Pane menu"].firstMatch.tap()
+        app.buttons["Change kind"].tap()
+        // The menu's item, not the picker's button of the same name behind it.
+        app.buttons.matching(NSPredicate(format: "label == 'Browser' AND identifier != 'picker button browser'")).firstMatch.tap()
+        sync("menu-browser")
 
         let claude = app.buttons["picker button agent:claude"]
         XCTAssertTrue(claude.waitForExistence(timeout: 20))
