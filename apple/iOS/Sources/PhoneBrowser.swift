@@ -52,8 +52,8 @@ final class PhoneBrowser: NSObject, WKNavigationDelegate, WKUIDelegate, UIScroll
     private(set) var canGoForward = false
     /// Whether the header is tucked into the small address label.
     private(set) var collapsed = false
-    /// What the app's bars cover of the web view, as last drawn; a check reads it.
-    @ObservationIgnored var covered: UIEdgeInsets = .zero
+    /// What the app's bars cover of the page's top, last handed over by `cover`.
+    @ObservationIgnored private var bars = PageBars(covered: 0, tucked: 0, shown: 0)
     @ObservationIgnored private var barScroll = BarScroll()
     /// Why the last load failed, shown over the page until the next one starts.
     private(set) var failure: String?
@@ -98,9 +98,8 @@ final class PhoneBrowser: NSObject, WKNavigationDelegate, WKUIDelegate, UIScroll
         view.navigationDelegate = self
         view.uiDelegate = self
         view.scrollView.delegate = self
-        // `PhoneBrowserBody` alone insets the page: SwiftUI hands a view that ignores the safe area none of it, and any
-        // share of the covered top missing from the inset comes off `innerHeight` a second time.
-        view.scrollView.contentInsetAdjustmentBehavior = .never
+        // The scroll view's `contentInsetAdjustmentBehavior` stays WebKit's to set: that is how `insetPage` learns whether the
+        // page asked to run under the home indicator.
         view.addGestureRecognizer(PageSwipeHold(page: view))
         view.addGestureRecognizer(touches)
         // A page that moves itself (history.pushState) changes the URL with no navigation.
@@ -140,6 +139,38 @@ final class PhoneBrowser: NSObject, WKNavigationDelegate, WKUIDelegate, UIScroll
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         // Only a finger's scroll moves the bars, never the page's own.
         if scrollView.isDragging || scrollView.isDecelerating { scrolled() }
+    }
+
+    func scrollViewDidChangeAdjustedContentInset(_ scrollView: UIScrollView) {
+        insetPage()
+    }
+
+    /// The app's bars cover the page's top as `bars` says now.
+    func cover(_ bars: PageBars) {
+        self.bars = bars
+        insetPage()
+    }
+
+    /// Tells the page what is covered of it. The home indicator's strip is the web view's own safe area (`PageHost`): WebKit
+    /// gives a page with `viewport-fit=cover` its height as `env(safe-area-inset-bottom)`, and for any other page adds it to
+    /// the scroll view's inset, where it then counts as covered, so the page's fixed bars and its end stay above it.
+    private func insetPage() {
+        let scroll = view.scrollView
+        let foot = max(0, scroll.adjustedContentInset.bottom - scroll.contentInset.bottom)
+        // UIKit adds the status bar for a page that did not ask to run under it, and `bars` counts that already. Any share of
+        // the covered top missing from the scroll inset, or over it, comes off `innerHeight` a second time.
+        let top = bars.covered - (scroll.adjustedContentInset.top - scroll.contentInset.top)
+        let inset = { (top: CGFloat) in UIEdgeInsets(top: top, left: 0, bottom: foot, right: 0) }
+        guard view.obscuredContentInsets != inset(bars.covered) || scroll.contentInset.top != top else { return }
+        let was = scroll.contentOffset.y
+        let atTop = abs(was + scroll.adjustedContentInset.top) < 0.5
+        view.setMinimumViewportInset(inset(bars.tucked), maximumViewportInset: inset(bars.shown))
+        view.obscuredContentInsets = inset(bars.covered)
+        scroll.contentInset.top = top
+        // A page at its top stays there and a scrolled one keeps its place: UIKit leaves the first behind a taller header and
+        // pulls a page scrolled a little to the top of a smaller one.
+        let y = atTop ? -scroll.adjustedContentInset.top : was
+        if scroll.contentOffset.y != y { scroll.contentOffset.y = y }
     }
 
     func beginScroll() {
@@ -337,28 +368,59 @@ final class PhoneBrowser: NSObject, WKNavigationDelegate, WKUIDelegate, UIScroll
     }
 }
 
-/// Shows a phone browser pane's web view where SwiftUI puts it, told which parts of it the app's bars cover.
-struct PhoneBrowserBody: UIViewRepresentable {
+/// How much of a page's top the app's bars cover: now, with the bars tucked, and with them out.
+struct PageBars: Equatable {
+    let covered: CGFloat
+    let tucked: CGFloat
+    let shown: CGFloat
+}
+
+/// Shows a phone browser pane's web view where SwiftUI puts it, told which parts of it the app's bars and the home
+/// indicator cover.
+struct PhoneBrowserBody: UIViewControllerRepresentable {
     let browser: PhoneBrowser
-    /// The covered insets now, with the bars tucked, and with them out.
-    let covered: UIEdgeInsets
-    let tucked: UIEdgeInsets
-    let shown: UIEdgeInsets
+    let bars: PageBars
+    /// How much of the web view's foot the home indicator covers.
+    let foot: CGFloat
 
-    func makeUIView(context: Context) -> WKWebView { browser.view }
+    func makeUIViewController(context: Context) -> PageHost { PageHost(browser.view) }
 
-    func updateUIView(_ view: WKWebView, context: Context) {
-        guard view.obscuredContentInsets != covered else { return }
-        let scroll = view.scrollView
-        let was = scroll.contentOffset.y
-        let atTop = abs(was + scroll.adjustedContentInset.top) < 0.5
-        view.setMinimumViewportInset(tucked, maximumViewportInset: shown)
-        view.obscuredContentInsets = covered
-        scroll.contentInset.top = covered.top
-        // A page at its top stays there and a scrolled one keeps its place: UIKit leaves the first behind a taller header and
-        // pulls a page scrolled a little to the top of a smaller one.
-        let y = atTop ? -scroll.adjustedContentInset.top : was
-        if scroll.contentOffset.y != y { scroll.contentOffset.y = y }
+    func updateUIViewController(_ host: PageHost, context: Context) {
+        host.foot = foot
+        browser.cover(bars)
+    }
+}
+
+/// Holds a web view and makes `foot` the bottom of its safe area. UIKit's own is none until the page is on screen, which
+/// would move the page as it slides in.
+final class PageHost: UIViewController {
+    private let web: WKWebView
+    var foot: CGFloat = 0 {
+        didSet { if foot != oldValue { holdFoot() } }
+    }
+
+    init(_ web: WKWebView) {
+        self.web = web
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        web.frame = view.bounds
+        web.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.addSubview(web)
+    }
+
+    override func viewSafeAreaInsetsDidChange() {
+        super.viewSafeAreaInsetsDidChange()
+        holdFoot()
+    }
+
+    private func holdFoot() {
+        let missing = max(0, foot - (view.safeAreaInsets.bottom - additionalSafeAreaInsets.bottom))
+        if additionalSafeAreaInsets.bottom != missing { additionalSafeAreaInsets.bottom = missing }
     }
 }
 
@@ -411,6 +473,8 @@ struct BrowserPage<Header: View>: View {
     let pane: String
     /// How much of the area's top the status bar covers.
     let top: CGFloat
+    /// How much of its foot the home indicator covers.
+    let foot: CGFloat
     /// Whether a field on the page has the keyboard.
     let pageTyping: Bool
     @ViewBuilder let header: () -> Header
@@ -433,15 +497,14 @@ struct BrowserPage<Header: View>: View {
     private func page(_ browser: PhoneBrowser) -> some View {
         // WebKit raises when the least inset exceeds the most, so until the header is measured it counts as the label.
         let labelFoot = top + Racks.Browser.label + Racks.Browser.gap
-        let tucked = UIEdgeInsets(top: labelFoot, left: 0, bottom: 0, right: 0)
-        let shown = UIEdgeInsets(top: max(top + headerHeight, labelFoot), left: 0, bottom: 0, right: 0)
+        let shown = max(top + headerHeight, labelFoot)
         let collapsed = browser.collapsed
         // While a page field has the keyboard the header steps aside and only the status bar covers the page.
         let away = pageTyping
-        let status = UIEdgeInsets(top: top, left: 0, bottom: 0, right: 0)
-        let covered = away ? status : collapsed ? tucked : shown
+        let bars = away ? PageBars(covered: top, tucked: top, shown: top)
+            : PageBars(covered: collapsed ? labelFoot : shown, tucked: labelFoot, shown: shown)
         return ZStack(alignment: .top) {
-            BrowserContent(browser: browser, covered: covered, tucked: away ? status : tucked, shown: away ? status : shown)
+            BrowserContent(browser: browser, bars: bars, foot: foot)
             if away {
                 EmptyView()
             } else if collapsed {
@@ -465,7 +528,6 @@ struct BrowserPage<Header: View>: View {
         .animation(.snappy(duration: 0.28), value: browser.collapsed)
         // The panel's field lies in a popover: its keyboard moves nothing behind it.
         .ignoresSafeArea(.keyboard, edges: browser.typing ? .bottom : [])
-        .onChange(of: covered, initial: true) { _, now in browser.covered = now }
     }
 
     private func label(_ browser: PhoneBrowser) -> some View {
@@ -715,12 +777,11 @@ extension View {
 /// The page under the header: the web view, and why it could not open when it could not.
 private struct BrowserContent: View {
     let browser: PhoneBrowser
-    let covered: UIEdgeInsets
-    let tucked: UIEdgeInsets
-    let shown: UIEdgeInsets
+    let bars: PageBars
+    let foot: CGFloat
 
     var body: some View {
-        PhoneBrowserBody(browser: browser, covered: covered, tucked: tucked, shown: shown)
+        PhoneBrowserBody(browser: browser, bars: bars, foot: foot)
             .overlay {
                 if let failure = browser.failure {
                     ContentUnavailableView("Could not open the page", systemImage: "exclamationmark.triangle",

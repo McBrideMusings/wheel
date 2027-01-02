@@ -28,6 +28,8 @@ struct SpaceCarousel: View {
     @State private var keyboardUp = false
     /// The on-screen keyboard is up over any field.
     @State private var keyboardCovers = false
+    /// The home indicator's height, whether or not a keyboard covers it.
+    @State private var homeIndicator: CGFloat = 0
     /// The pane on screen, set once a page change has closed the last page's keyboard: its picker may take it.
     @State private var keysPane: String?
 
@@ -105,6 +107,12 @@ struct SpaceCarousel: View {
             .onChange(of: shownPageName(pages: pages), initial: true) { _, name in Log.info("page name: \(name ?? "none")") }
             .onChange(of: panesOpen) { _, open in Log.info("panes list \(open ? "open" : "closed"): \(panes.count) panes") }
             .modifier(KeyboardWatch(up: $keyboardUp, covers: $keyboardCovers))
+            .background {
+                // `geo`'s safe area counts a keyboard too.
+                Color.clear
+                    .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { homeIndicator = $0 }
+                    .ignoresSafeArea(.keyboard)
+            }
             .onChange(of: panesOpen ? nil : shownPane(pages: pages), initial: true) { _, shown in
                 // After this update's other changes, the page change's closing of the keyboard among them.
                 Task { @MainActor in keysPane = shown }
@@ -233,7 +241,7 @@ struct SpaceCarousel: View {
     @ViewBuilder private func paneView(_ pane: (id: String, kind: PaneKind), _ frame: PageFrame) -> some View {
         if isBrowser(pane) {
             let source = model.mirror(pane.id)?.source ?? pane.id
-            BrowserPage(model: model, pane: source, top: frame.top, pageTyping: keyboardUp) {
+            BrowserPage(model: model, pane: source, top: frame.top, foot: keyboardCovers ? 0 : homeIndicator, pageTyping: keyboardUp) {
                 pageHeader(pane, browserSource: source)
             }
         } else if case .agent = pane.kind, model.mirror(pane.id) == nil {
