@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # Phone browser beside another page: a browser loaded while an agent's page is on screen is told its
 # whole height before and after it is swiped to, as is a backgrounded browser opened from its list,
-# the agent's composer clears the keyboard and the home indicator, and every page header is drawn at
+# its height and bottom inset stay the same as it slides in, the agent's composer clears the keyboard and the home indicator, and every page header is drawn at
 # one height as the pages slide. Driven
 # by WheelPhoneUITests/BrowserBesideUITests against this script's own wheeld.
+#
+# FIT=cover gives the page `viewport-fit=cover`.
 #
 # Needs WHEEL_IOS_DERIVED_DATA: a build-for-testing of the WheelPhone scheme for the simulator (see
 # project-verify § iPhone home). Run with `env -u WHEEL_SPACE -u WHEEL_PANE`.
@@ -18,7 +20,12 @@ start_daemon --state-file "$SCR/spaces.json"
 
 SITE="$SCR/site"
 mkdir -p "$SITE" "$SCR/proj"
-echo '<!doctype html><meta name=viewport content="width=device-width,initial-scale=1"><style>html,body{margin:0}#d{height:100dvh;background:#0a0;font-size:40px}</style><div id=d>TOP</div>' >"$SITE/index.html"
+# `told` lists each innerHeight and bottom inset the page has had.
+cat >"$SITE/index.html" <<HTML
+<!doctype html><meta name=viewport content="width=device-width,initial-scale=1${FIT:+,viewport-fit=$FIT}"><style>html,body{margin:0}#d{height:100dvh;background:#0a0;font-size:40px}
+#foot{position:fixed;visibility:hidden;height:env(safe-area-inset-bottom)}</style><div id=d>TOP</div><div id=foot></div>
+<script>var told=[];(function look(){var v=innerHeight+"/"+foot.offsetHeight;if(told[told.length-1]!==v)told.push(v);requestAnimationFrame(look)})()</script>
+HTML
 python3 -m http.server "$SPORT" --bind 127.0.0.1 --directory "$SITE" >"$SCR/site.log" 2>&1 &
 SITE_PID=$!
 trap 'kill "$SITE_PID" 2>/dev/null; ios_cleanup' EXIT
@@ -47,6 +54,9 @@ if step agent; then
 fi
 if step browser; then
   check "the swipe reached the browser" test "$(w client ls --json | jq -r '.[].windows[] | select(.window=="phone") | .pane')" = "$P2"
+  # A page the phone has not drawn yet is 0 high.
+  told="$(w pane eval "$P2" 'told.filter(function (v) { return v[0] !== "0" }).join(" ")' --on phone 2>&1)"
+  check "its height and bottom inset stayed the same as it slid in: $told" test "$(echo "$told" | wc -w | tr -d ' ')" = 1
   check "swiped to, it still is told its whole height" poll 10 whole "$P2"
   xcrun simctl io "$UDID" screenshot "$SHOTS/browser-beside-grid.png" >/dev/null 2>&1
   ack browser

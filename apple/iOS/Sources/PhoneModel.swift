@@ -2231,7 +2231,7 @@ final class PhoneModel {
                     let images = BrowserButton.allCases.map {
                         "\($0.rawValue)=\(browser.enabled($0) ? "on" : "off")/\(UIImage(systemName: $0.symbol) == nil ? "noimage" : "image")"
                     }
-                    Log.info("toolbar \(pane): \(images.joined(separator: " ")) bars=\(browser.collapsed ? "collapsed" : "shown") covered=\(Int(browser.covered.top)),\(Int(browser.covered.bottom)) typing=\(browser.typing) field=\(browser.urlText)")
+                    Log.info("toolbar \(pane): \(images.joined(separator: " ")) bars=\(browser.collapsed ? "collapsed" : "shown") covered=\(Int(browser.view.obscuredContentInsets.top)),\(Int(browser.view.obscuredContentInsets.bottom)) typing=\(browser.typing) field=\(browser.urlText)")
                 default:
                     if let button = BrowserButton(rawValue: words[1]) { press(button, in: pane) }
                 }
