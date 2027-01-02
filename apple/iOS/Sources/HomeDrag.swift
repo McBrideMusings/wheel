@@ -2,10 +2,18 @@ import SwiftUI
 import UniformTypeIdentifiers
 import WheelKit
 
-/// A space row lifted on home. It lands only on its own machine: a space belongs to the wheeld that made it.
+/// A space row or session heading lifted on home. It lands only on its own machine, whose wheeld made it.
 struct HomeDragged: Equatable {
+    enum Item: Equatable {
+        case space(String)
+        case session(String)
+    }
+
     let server: ObjectIdentifier
-    let space: String
+    let item: Item
+
+    var space: String? { if case let .space(id) = item { id } else { nil } }
+    var session: String? { if case let .session(id) = item { id } else { nil } }
 }
 
 /// The place under the dragged row, which home marks.
@@ -14,6 +22,8 @@ struct HomeAim: Equatable {
         case row(HomeDrop)
         case session
         case newSession
+        /// Where a dragged session lands among its machine's sessions.
+        case reorder(HomeDrop)
     }
 
     let server: ObjectIdentifier
@@ -22,9 +32,9 @@ struct HomeAim: Equatable {
     let place: Place
 }
 
-/// Makes a row draggable: a long press lifts it, held still it opens the row's menu, moved it drags. Only iOS 27 tells
-/// a view its drag ended, so an older one leaves the row where it is and moves spaces through the menu.
-struct SpaceDragSource: ViewModifier {
+/// Makes a row or heading draggable: a long press lifts it, held still it opens its menu, moved it drags. Only iOS 27
+/// tells a view its drag ended, so an older one leaves it where it is and moves through the menu.
+struct HomeDragSource: ViewModifier {
     let id: String
     let enabled: Bool
     let began: () -> Void

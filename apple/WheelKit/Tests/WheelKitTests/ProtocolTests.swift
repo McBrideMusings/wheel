@@ -42,6 +42,7 @@ struct ProtocolTests {
         #expect(try ClientMsg.agentSendNow(req: 9, agent: "w5", turn: 4).json() == #"{"agent":"w5","op":"agent_send_now","req":9,"turn":4}"#)
         #expect(try ClientMsg.agentClearQueue(req: 8, agent: "w5").json() == #"{"agent":"w5","op":"agent_clear_queue","req":8}"#)
         #expect(try ClientMsg.agentDetach(agent: "w5").json() == #"{"agent":"w5","op":"agent_detach"}"#)
+        #expect(try ClientMsg.sessionReorder(req: 10, session: "e2", index: 0).json() == #"{"index":0,"op":"session_reorder","req":10,"session":"e2"}"#)
     }
 
     @Test func voiceLeaseOpsEncodeAndTheirAnswersDecode() throws {

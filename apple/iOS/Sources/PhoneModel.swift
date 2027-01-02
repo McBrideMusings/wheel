@@ -1977,6 +1977,14 @@ final class PhoneModel {
         spaceOp { .spaceRename(req: $0, space: space, name: name.trimmingCharacters(in: .whitespaces)) }
     }
     func closeSpace(_ space: String) { spaceOp { .spaceClose(req: $0, id: space) } }
+    func renameSession(_ session: String, to name: String) {
+        spaceOp { .sessionRename(req: $0, session: session, name: name.trimmingCharacters(in: .whitespaces)) }
+    }
+    func closeSession(_ session: String) { spaceOp { .sessionClose(req: $0, session: session) } }
+    /// `index` counts the machine's other sessions.
+    func reorderSession(_ session: String, to index: Int) {
+        spaceOp { .sessionReorder(req: $0, session: session, index: index) }
+    }
     func moveSpace(_ space: String, toSession session: String, index: Int? = nil) {
         spaceOp { .sessionMove(req: $0, space: space, session: session, index: index) }
     }

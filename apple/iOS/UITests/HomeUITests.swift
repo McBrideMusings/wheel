@@ -219,6 +219,90 @@ final class HomeUITests: XCTestCase {
         sync("scrolled")
     }
 
+    /// Session headings held and dragged with a real press: the menu's three items, reorder up, down and past a folded
+    /// heading, rename, New Space, and Close Session asking about a running command. Script: `ios-home-sessions.sh`.
+    func testHomeSessions() throws {
+        let pair = try XCTUnwrap(env["WHEEL_PAIR_JSON"], "WHEEL_PAIR_JSON")
+        app = .paired(pair)
+        app.launch()
+        allowNotifications()
+
+        let main = app.staticTexts["Main"], mobile = app.staticTexts["Mobile"], games = app.staticTexts["Games"]
+        XCTAssertTrue(games.waitForExistence(timeout: 40), "home lists the sessions once paired")
+        XCTAssertTrue(waitUntil { self.app.buttons["space chess"].exists }, "every space is listed")
+
+        // The hold lands on the heading's empty middle, right of its name.
+        middle(of: games).press(forDuration: 1.2)
+        XCTAssertTrue(app.buttons["Rename Session"].waitForExistence(timeout: 5), "a held heading opens the session's menu")
+        XCTAssertTrue(app.buttons["New Space"].exists && app.buttons["Close Session"].exists)
+        XCTAssertFalse(app.buttons["Move Up"].exists, "the heading drags, so the menu has no move")
+        shot("menu")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.08)).tap()
+        XCTAssertTrue(app.buttons["Rename Session"].waitForNonExistence(timeout: 5), "the menu closed")
+
+        // Up, onto the first heading.
+        drag(games, from: middle(of: games), to: middle(of: main))
+        XCTAssertTrue(waitUntil { games.frame.minY < main.frame.minY }, "Games is first")
+        XCTAssertFalse(any("drop new session").exists, "a heading makes no new session")
+        shot("raised")
+        sync("raised")
+
+        // Down, onto a row of another session.
+        drag(games, from: middle(of: games), to: app.buttons["space app"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)))
+        XCTAssertTrue(waitUntil { games.frame.minY > mobile.frame.minY }, "Games is last again")
+        sync("lowered")
+
+        // Down onto a folded heading: after it.
+        app.buttons["collapse Games"].tap()
+        XCTAssertTrue(app.buttons["space chess"].waitForNonExistence(timeout: 5), "Games folded")
+        drag(main, from: middle(of: main), to: middle(of: games))
+        XCTAssertTrue(waitUntil { main.frame.minY > games.frame.minY }, "Main follows the folded Games")
+        sync("folded")
+        app.buttons["collapse Games"].tap()
+
+        middle(of: mobile).press(forDuration: 1.2)
+        app.buttons["Rename Session"].tap()
+        let field = app.alerts.textFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5), "Rename Session asks for the name")
+        field.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
+        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 10) + "Pocket")
+        app.alerts.buttons["Rename"].tap()
+        let pocket = app.staticTexts["Pocket"]
+        XCTAssertTrue(pocket.waitForExistence(timeout: 10), "home shows the new name")
+        sync("renamed")
+
+        middle(of: pocket).press(forDuration: 1.2)
+        app.buttons["New Space"].tap()
+        XCTAssertTrue(app.pageBack.waitForExistence(timeout: 10), "the new space opened")
+        app.pageBack.tap()
+        XCTAssertTrue(games.waitForExistence(timeout: 10), "back on home")
+        sync("made")
+
+        // chess runs a command, so closing its session asks first.
+        middle(of: games).press(forDuration: 1.2)
+        app.buttons["Close Session"].tap()
+        XCTAssertTrue(app.alerts["Close Games?"].waitForExistence(timeout: 10), "a running command is asked about")
+        shot("close")
+        app.alerts.buttons["Cancel"].tap()
+        sync("kept")
+        middle(of: games).press(forDuration: 1.2)
+        app.buttons["Close Session"].tap()
+        XCTAssertTrue(app.alerts.buttons["Close Session"].waitForExistence(timeout: 10))
+        app.alerts.buttons["Close Session"].tap()
+        XCTAssertTrue(games.waitForNonExistence(timeout: 10), "Games is gone")
+        shot("closed")
+        sync("closed")
+    }
+
+    /// The screen's middle at the height of `heading`, clear of its name and its buttons.
+    private func middle(of heading: XCUIElement) -> XCUICoordinate {
+        app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: app.frame.midX, dy: heading.frame.midY))
+    }
+
+    private func drag(_ heading: XCUIElement, from start: XCUICoordinate, to target: XCUICoordinate) {
+        start.press(forDuration: 0.55, thenDragTo: target, withVelocity: .slow, thenHoldForDuration: 0.6)
+    }
+
     private func drag(_ row: XCUIElement, to target: XCUICoordinate) {
         row.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
             .press(forDuration: 0.55, thenDragTo: target, withVelocity: .slow, thenHoldForDuration: 0.6)

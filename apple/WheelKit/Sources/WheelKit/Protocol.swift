@@ -44,6 +44,7 @@ public enum ClientMsg: Sendable, Equatable {
     case sessionRename(req: UInt64?, session: String, name: String)
     /// Close a session, by id or name: closes every space in it and every pane in those.
     case sessionClose(req: UInt64?, session: String)
+    case sessionReorder(req: UInt64?, session: String, index: Int)
     /// Move `space` into `session`, to `index` among its spaces (the end when nil); nothing in it stops.
     case sessionMove(req: UInt64?, space: String, session: String, index: Int? = nil)
     /// This connection owns the Mac windows, so the daemon may send it `windowRequest`.
@@ -533,6 +534,8 @@ public enum ClientMsg: Sendable, Equatable {
             o = ["op": "session_rename", "session": session, "name": name]; put(req)
         case let .sessionClose(req, session):
             o = ["op": "session_close", "session": session]; put(req)
+        case let .sessionReorder(req, session, index):
+            o = ["op": "session_reorder", "session": session, "index": index]; put(req)
         case let .sessionMove(req, space, session, index):
             o = ["op": "session_move", "space": space, "session": session]
             if let index { o["index"] = index }

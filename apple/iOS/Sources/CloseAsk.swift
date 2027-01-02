@@ -51,6 +51,11 @@ extension PhoneModel {
         askEnding(space.allPanes.map(\.id), title: "Close \(space.name)?", button: "Close Space") { [weak self] _ in self?.closeSpace(space.id) }
     }
 
+    func askCloseSession(_ session: SessionInfo) {
+        let panes = spaces.filter { session.spaces.contains($0.id) }.flatMap(\.allPanes).map(\.id)
+        askEnding(panes, title: "Close \(session.name)?", button: "Close Session") { [weak self] _ in self?.closeSession(session.id) }
+    }
+
     /// Reload what `pane` shows (ADR-0065): a mirror reloads its source, and a terminal running a command asks first.
     func askReloadPane(_ pane: String) {
         guard isConnected, serverOffer.has("pane_reload"), let kind = kind(ofPane: pane) else {

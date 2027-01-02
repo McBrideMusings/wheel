@@ -18,6 +18,18 @@ struct HomeDropTests {
         #expect(HomeDrop.end.index(moving: "c", into: held) == nil)
     }
 
+    @Test func takingATargetsPlaceLandsWhereItWas() {
+        #expect(HomeDrop.taking("c", moving: "a", in: held) == .after("c"))
+        #expect(HomeDrop.taking("a", moving: "c", in: held) == .before("a"))
+        #expect(HomeDrop.taking("b", moving: "b", in: held) == nil)
+        #expect(HomeDrop.taking("b", moving: "x", in: held) == nil)
+        for moving in held {
+            for (at, target) in held.enumerated() where target != moving {
+                #expect(HomeDrop.taking(target, moving: moving, in: held)?.index(moving: moving, into: held) == at)
+            }
+        }
+    }
+
     @Test func intoAnotherSession() {
         #expect(HomeDrop.before("b").index(moving: "x", into: held) == 1)
         #expect(HomeDrop.end.index(moving: "x", into: []) == 0)

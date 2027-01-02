@@ -41,7 +41,7 @@ public struct ServerOffer: Equatable, Sendable {
         "pane_set_dir", "pane_set_kind", "pane_set_site", "pane_split", "pane_start", "pane_swap", "pane_view", "panes_dirty",
         "perm_answer", "plugin_action", "plugin_embed", "plugin_ls", "plugin_source", "plugin_stream", "preset", "proc_stop",
         "push_register", "remote_info", "render_offer", "render_refused",
-        "session_close", "session_move", "session_new", "session_rename", "setting_set",
+        "session_close", "session_move", "session_new", "session_rename", "session_reorder", "setting_set",
         "setting_unset", "settings_file_ensure", "settings_ls", "space_close", "space_create", "space_procs",
         "dir_recent", "space_rename", "split_ratio", "status", "svg_image", "task_output", "task_stop",
         "term_close", "term_detach", "term_open", "term_resize", "title_button_ls",

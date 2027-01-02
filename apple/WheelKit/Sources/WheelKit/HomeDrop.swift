@@ -1,11 +1,17 @@
-/// Where a space dragged on the phone's home lands among a session's spaces.
+/// Where a space or session dragged on the phone's home lands in the list it joins.
 public enum HomeDrop: Equatable, Sendable {
     case before(String)
     case after(String)
     case end
 
-    /// The `index` `session_move` takes: wheeld takes the space out first, so it counts the others only.
-    /// Nil where dropping `space` into `held` changes nothing.
+    /// Dragging `moving` onto `target` takes its place: after it from above, before it from below. Nil on itself.
+    public static func taking(_ target: String, moving: String, in held: [String]) -> HomeDrop? {
+        guard let from = held.firstIndex(of: moving), let to = held.firstIndex(of: target), from != to else { return nil }
+        return from < to ? .after(target) : .before(target)
+    }
+
+    /// The `index` `session_move` and `session_reorder` take: wheeld takes the moved one out first, so it counts the others only.
+    /// Nil where dropping it into `held` changes nothing.
     public func index(moving space: String, into held: [String]) -> Int? {
         let others = held.filter { $0 != space }
         let index: Int

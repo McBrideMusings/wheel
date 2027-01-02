@@ -30,7 +30,8 @@ struct HomeView: View {
     @State private var naming: NewSession?
     @State private var newSessionName = ""
     @State private var renaming: SpaceRename?
-    /// The space row being dragged, and the place under it.
+    @State private var renamingSession: SessionRename?
+    /// The space row or session heading being dragged, and the place under it.
     @State private var dragged: HomeDragged?
     @State private var aimed: HomeAim?
     @State private var pointer: DragPointer?
@@ -70,7 +71,7 @@ struct HomeView: View {
             }
         }
         .overlay(alignment: .bottom) {
-            if let dragged, let server = servers.servers.first(where: { ObjectIdentifier($0) == dragged.server }) {
+            if let dragged, dragged.space != nil, let server = servers.servers.first(where: { ObjectIdentifier($0) == dragged.server }) {
                 newSessionTarget(server)
             } else if !servers.servers.isEmpty {
                 bottomBar
@@ -119,10 +120,16 @@ struct HomeView: View {
             }
         }
         .modifier(SpaceDialogs(renaming: $renaming))
+        .alert("Rename session", isPresented: Binding(get: { renamingSession != nil }, set: { if !$0 { renamingSession = nil } })) {
+            TextField("Name", text: Binding(get: { renamingSession?.name ?? "" }, set: { renamingSession?.name = $0 }))
+                .accessibilityIdentifier("session rename field")
+            Button("Cancel", role: .cancel) {}
+            Button("Rename") { if let renamingSession { renamingSession.server.renameSession(renamingSession.session, to: renamingSession.name) } }
+        }
         // A layout or connection that changes under a drag can rebuild the lifted row, and lose the word that the drag ended.
-        .onChange(of: servers.servers.map { $0.isConnected ? $0.sessions.map(\.spaces) : nil }) { _, _ in endDrag() }
+        .onChange(of: servers.servers.map { $0.isConnected ? $0.sessions.map { [$0.id] + $0.spaces } : nil }) { _, _ in endDrag() }
         // Home runs space and session ops on any server; a refusal lands on that server's model.
-        .alert("Could not change the space", isPresented: Binding(get: { refused != nil }, set: { if !$0 { refused?.spaceError = nil } })) {
+        .alert("Could not make the change", isPresented: Binding(get: { refused != nil }, set: { if !$0 { refused?.spaceError = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
             Text(refused?.spaceError ?? "")
@@ -348,6 +355,7 @@ struct HomeView: View {
         let folded = collapsed.contains(key) && query == nil
         let spaces = listed(session, of: server, query: query ?? "")
         return VStack(alignment: .leading, spacing: 0) {
+            let aimsHeading = aims(server, session, .session) || aimsReorder(server, session)
             HStack(spacing: 0) {
                 // A folded session hides the row that would show it.
                 if folded, spaces.contains(where: { space in space.allPanes.contains { server.sounds($0.id) } }) {
@@ -357,12 +365,7 @@ struct HomeView: View {
                     .foregroundStyle(Racks.Tone.textSecondary.color)
                     .lineLimit(1)
                 Spacer(minLength: 8)
-                Button {
-                    Log.info("home: new space in \(session.id) on \(server.serverName)")
-                    servers.show(server)
-                    server.selectSession(session.id)
-                    server.newSpace(open: servers.opening("new space", of: server))
-                } label: {
+                Button { newSpace(in: session, of: server) } label: {
                     Image(systemName: "plus.circle").font(.system(size: 19))
                         .frame(width: Racks.Space.hitTarget, height: Racks.Space.hitTarget)
                         .contentShape(Rectangle())
@@ -386,7 +389,15 @@ struct HomeView: View {
             .buttonStyle(.plain)
             .foregroundStyle(Racks.Tone.textSecondary.color)
             .padding(.leading, Racks.Space.listSide)
-            .background(Racks.Tone.surfaceSelected.color.opacity(aims(server, session, .session) ? 1 : 0), in: Capsule())
+            .background(Racks.Tone.surfaceSelected.color.opacity(aimsHeading ? 1 : 0), in: Capsule())
+            // The heading's empty middle takes the hold too.
+            .contentShape(Rectangle())
+            .contentShape([.contextMenuPreview, .dragPreview], Capsule())
+            .modifier(HomeDragSource(id: session.id, enabled: reorders(server), began: {
+                began(.session(session.id), of: server)
+            }, ended: endDrag))
+            .contextMenu { sessionActions(session, of: server) }
+            .accessibilityActions { sessionMoveActions(session, of: server) }
             .modifier(HomeDropSite(pointer: $pointer, delegate: drop(on: server, session) { _ in .session }))
             .padding(.top, Racks.Space.gapLarge)
             if !folded {
@@ -424,8 +435,48 @@ struct HomeView: View {
                 }
             }
         }
+        .overlay(alignment: .top) { insertionLine.opacity(aims(server, session, .reorder(.before(session.id))) ? 1 : 0) }
+        .overlay(alignment: .bottom) {
+            insertionLine.offset(y: Racks.Space.gapLarge / 2).opacity(aims(server, session, .reorder(.after(session.id))) ? 1 : 0)
+        }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("session \(session.name)")
+    }
+
+    private func newSpace(in session: SessionInfo, of server: PhoneModel) {
+        Log.info("home: new space in \(session.id) on \(server.serverName)")
+        servers.show(server)
+        server.selectSession(session.id)
+        server.newSpace(open: servers.opening("new space", of: server))
+    }
+
+    @ViewBuilder private func sessionActions(_ session: SessionInfo, of server: PhoneModel) -> some View {
+        Group {
+            Button("New Space", systemImage: "plus.circle") { newSpace(in: session, of: server) }
+            Button("Rename Session", systemImage: "pencil") {
+                renamingSession = SessionRename(server: server, session: session.id, name: session.name)
+            }
+            // Where a heading cannot be dragged, the menu moves it.
+            if #unavailable(iOS 27) { sessionMoveActions(session, of: server) }
+            Divider()
+            Button("Close Session", systemImage: "xmark", role: .destructive) { server.askCloseSession(session) }
+        }
+        .disabled(!server.isConnected)
+    }
+
+    private func reorders(_ server: PhoneModel) -> Bool {
+        server.isConnected && !searching && server.serverOffer.has("session_reorder")
+    }
+
+    @ViewBuilder private func sessionMoveActions(_ session: SessionInfo, of server: PhoneModel) -> some View {
+        if reorders(server), let at = server.sessions.firstIndex(where: { $0.id == session.id }) {
+            if at > 0 {
+                Button("Move Up", systemImage: "arrow.up") { server.reorderSession(session.id, to: at - 1) }
+            }
+            if at < server.sessions.count - 1 {
+                Button("Move Down", systemImage: "arrow.down") { server.reorderSession(session.id, to: at + 1) }
+            }
+        }
     }
 
     /// The session's spaces in its order, narrowed by the search: a space is found by its name, its session's, its
@@ -470,12 +521,8 @@ struct HomeView: View {
         .buttonStyle(.plain)
         .accessibilityIdentifier("space \(space.name)")
         .accessibilityValue([needsYou ? "needs you" : working ? "working" : nil, sounds ? "playing sound" : nil].compactMap { $0 }.joined(separator: ", "))
-        .modifier(SpaceDragSource(id: space.id, enabled: server.isConnected && !searching, began: {
-            let now = HomeDragged(server: ObjectIdentifier(server), space: space.id)
-            if dragged != now {
-                dragged = now
-                Log.info("home drag: \(space.id) on \(server.serverName)")
-            }
+        .modifier(HomeDragSource(id: space.id, enabled: server.isConnected && !searching, began: {
+            began(.space(space.id), of: server)
         }, ended: endDrag))
         .contextMenu { spaceActions(space, of: server).disabled(!server.isConnected) }
     }
@@ -485,7 +532,14 @@ struct HomeView: View {
         naming = NewSession(server: server, space: space)
     }
 
-    // MARK: Dragging spaces
+    // MARK: Dragging spaces and sessions
+
+    private func began(_ item: HomeDragged.Item, of server: PhoneModel) {
+        let now = HomeDragged(server: ObjectIdentifier(server), item: item)
+        guard dragged != now else { return }
+        dragged = now
+        Log.info("home drag: \(now.space ?? now.session ?? "") on \(server.serverName)")
+    }
 
     private func endDrag() {
         dragged = nil
@@ -519,14 +573,35 @@ struct HomeView: View {
         aimed == HomeAim(server: ObjectIdentifier(server), session: session.id, place: place)
     }
 
+    private func aimsReorder(_ server: PhoneModel, _ session: SessionInfo) -> Bool {
+        guard case .reorder = aimed?.place else { return false }
+        return aimed?.server == ObjectIdentifier(server) && aimed?.session == session.id
+    }
+
+    /// `place` is where a dragged space lands; a dragged session takes this session's place wherever it is dropped in it.
     private func drop(on server: PhoneModel, _ session: SessionInfo, place: @escaping (CGPoint) -> HomeAim.Place) -> HomeDropTarget {
         HomeDropTarget(accepts: { dragged?.server == ObjectIdentifier(server) },
-                       aim: { HomeAim(server: ObjectIdentifier(server), session: session.id, place: place($0)) },
+                       aim: { point in
+                           var spot = place(point)
+                           if let moving = dragged?.session {
+                               let held = server.sessions.map(\.id)
+                               // Over itself it stays: a drop at the end of its own place changes nothing.
+                               spot = .reorder(HomeDrop.taking(session.id, moving: moving, in: held) ?? .before(moving))
+                           }
+                           return HomeAim(server: ObjectIdentifier(server), session: session.id, place: spot)
+                       },
                        aimed: $aimed,
                        land: { land($0, on: server) })
     }
 
     private func land(_ aim: HomeAim, on server: PhoneModel) {
+        if let moving = dragged?.session {
+            dragged = nil
+            guard case let .reorder(spot) = aim.place,
+                  let index = spot.index(moving: moving, into: server.sessions.map(\.id)) else { return }
+            server.reorderSession(moving, to: index)
+            return
+        }
         guard let space = dragged?.space else { return }
         dragged = nil
         if aim.place == .newSession {
@@ -780,6 +855,13 @@ private struct RequestShown: Identifiable {
     let model: PhoneModel
     let perm: PermInfo
     var id: String { perm.id }
+}
+
+/// A session being renamed on home.
+private struct SessionRename {
+    let server: PhoneModel
+    let session: String
+    var name: String
 }
 
 /// The session being named, and the dragged space it will hold.
